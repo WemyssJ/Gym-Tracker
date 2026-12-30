@@ -56,7 +56,9 @@ Tap **Push to GitHub** in Settings. Your full workout history is saved as a JSON
 
 ### Pulling data (restore)
 
-Tap **Pull from GitHub** to load your data back — useful when switching devices or browsers. Existing local data is merged, not overwritten.
+Tap **Load from GitHub** to load your data back, for example on a new phone. This replaces the workout data, people and exercise lists on that device. You are asked first.
+
+If two devices save to the same backup, their sessions are combined on the next save.
 
 ---
 
@@ -64,8 +66,8 @@ Tap **Pull from GitHub** to load your data back — useful when switching device
 
 If you prefer not to use GitHub:
 
-- **Export** — go to Settings and tap **Export JSON**. A `.json` file downloads to your device.
-- **Import** — tap **Import JSON** and select a previously exported file to restore your data.
+- **Export** — go to Settings and export to Excel. An `.xlsx` file downloads to your device.
+- **Import** — import a previously exported Excel file to restore your data.
 
 ---
 
@@ -78,6 +80,6 @@ The app stores only the following in your browser's local storage:
 - Your chosen **exercises** and **theme** preferences
 - Your **GitHub sync settings** (token, repo, branch) — stored locally on your device only, never sent anywhere except GitHub's own API
 
-No analytics, no tracking, no third-party data collection. The only external resource loaded is the [SheetJS](https://sheetjs.com/) library from cdnjs.cloudflare.com, used for Excel export.
+No analytics, no tracking, no third-party data collection. The [SheetJS](https://sheetjs.com/) library used for Excel files is bundled with the app.
 
-Clearing your browser's site data for this page will erase everything — back up via GitHub sync or JSON export regularly.
+Clearing your browser's site data for this page will erase everything — back up via GitHub sync or Excel export regularly.

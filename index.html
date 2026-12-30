@@ -681,7 +681,7 @@
 
 <header class="top">
   <div class="top-title-row">
-    <h1>Gym<span>Tracker</span> <span class="version-stamp">v0.8.14</span></h1>
+    <h1>Gym<span>Tracker</span> <span class="version-stamp">v0.8.16</span></h1>
     <button type="button" id="ptModeToggleBtn" class="pt-mode-toggle" onclick="togglePtMode()">PT</button>
   </div>
   <nav class="tabs" id="tabs"></nav>
@@ -1512,7 +1512,7 @@ const EXERCISE_INFO = {
     ]
   },
   "Incline Dumbbell Bicep Curls": {
-    image: "images/muscles/pull/incline-dumbbell-bicep-curls.webp",
+    image: "images/muscles/pull/preacher-curl.webp",
     primary: ["Biceps Brachii (Long Head)"],
     secondary: ["Brachialis", "Brachioradialis"],
     tips: [
@@ -1524,7 +1524,7 @@ const EXERCISE_INFO = {
     ]
   },
   "Trap-Bar Deadlift": {
-    image: "images/muscles/pull/trap-bar-deadlift.webp",
+    image: "images/muscles/pull/deadlift.webp",
     primary: ["Gluteus Maximus", "Hamstrings", "Quadriceps"],
     secondary: ["Erector Spinae", "Trapezius", "Forearms"],
     tips: [
@@ -1696,7 +1696,7 @@ const EXERCISE_INFO = {
     ]
   },
   "Ab Wheel Rollouts": {
-    image: "images/muscles/core/ab-wheel-rollouts.webp",
+    image: "images/muscles/core/plank.webp",
     primary: ["Rectus Abdominis"],
     secondary: ["Obliques", "Hip Flexors", "Erector Spinae"],
     tips: [
@@ -1708,7 +1708,7 @@ const EXERCISE_INFO = {
     ]
   },
   "Hanging Knee Raises": {
-    image: "images/muscles/core/hanging-knee-raises.webp",
+    image: "images/muscles/core/leg-raise.webp",
     primary: ["Rectus Abdominis (Lower)", "Hip Flexors"],
     secondary: ["Obliques", "Forearms"],
     tips: [
@@ -1863,10 +1863,6 @@ const EXERCISE_REPDB = {
   "Adductor Machine":     { poses:["start","peak"], files:["images/exercises/hip-adduction-start.webp","images/exercises/hip-adduction-peak.webp"] },
   "Bicycle Crunch":            { poses:["start","peak"], files:["images/exercises/bicycle-crunch-start.webp","images/exercises/bicycle-crunch-peak.webp"] },
   "Captain's Chair Leg Raise": { poses:["start","peak"], files:["images/exercises/captains-chair-leg-raise-start.webp","images/exercises/captains-chair-leg-raise-peak.webp"] },
-  "Incline Dumbbell Bicep Curls": { poses:["start","peak"], files:["images/exercises/incline-db-bicep-curl-start.webp","images/exercises/incline-db-bicep-curl-peak.webp"] },
-  "Trap-Bar Deadlift":         { poses:["start","peak"], files:["images/exercises/trap-bar-deadlift-start.webp","images/exercises/trap-bar-deadlift-peak.webp"] },
-  "Ab Wheel Rollouts":         { poses:["start","peak"], files:["images/exercises/ab-wheel-rollout-start.webp","images/exercises/ab-wheel-rollout-peak.webp"] },
-  "Hanging Knee Raises":       { poses:["start","peak"], files:["images/exercises/hanging-knee-raise-start.webp","images/exercises/hanging-knee-raise-peak.webp"] },
 };
 
 const MUSCLE_GROUPS = {
@@ -2047,13 +2043,10 @@ let ptFormDrafts = {};
 function loadPtFormDrafts(){ try{ return JSON.parse(localStorage.getItem(PT_FORM_DRAFTS_KEY)) || {}; }catch(e){ return {}; } }
 function savePtFormDrafts(){ try{ localStorage.setItem(PT_FORM_DRAFTS_KEY, JSON.stringify(ptFormDrafts)); }catch(e){} }
 
-function ptDraftValueKey(tabKey, exName, setIndex, field){
-  return tabKey + "|" + exName + "|" + setIndex + "|" + field;
-}
-function recordPtDraftValue(dayIndex, tabKey, exName, setIndex, field, value){
-  if(!ptFormDrafts[dayIndex]) ptFormDrafts[dayIndex] = { values: {} };
-  ptFormDrafts[dayIndex].values[ptDraftValueKey(tabKey, exName, setIndex, field)] = value;
-  savePtFormDrafts();
+// Drafts belong to one person's day, so switching the PT person can't hand
+// them someone else's sets.
+function ptDraftId(dayIndex){
+  return primaryPersonId + ":" + dayIndex;
 }
 
 const PT_INCREMENTS_KEY = "gymtracker:ptIncrements";
@@ -2180,7 +2173,7 @@ function renderPickerGrid(){
       ? `<img src="${repdb.files[0]}" alt="${name}" onerror="this.style.display='none'">`
       : `<div class="ex-picker-row-img-ph">${ICON.figure}</div>`;
     const alreadyTag = already ? `<span class="ex-picker-already">(already selected)</span>` : "";
-    return `<div class="ex-picker-row${sel?" selected":""}${already?" in-list":""}" onclick="selectFromPicker('${name.replace(/'/g,"\\'")}')">
+    return `<div class="ex-picker-row${sel?" selected":""}${already?" in-list":""}" onclick="selectFromPicker('${escapeJsArg(name)}')">
       <div class="ex-picker-row-name">${name}${alreadyTag}</div>
       ${muscleImgEl}
       <div class="ex-picker-row-img">${exImgEl}</div>
@@ -2188,7 +2181,7 @@ function renderPickerGrid(){
   }).join("");
 }
 
-function selectFromPicker(name){
+async function selectFromPicker(name, isCustom){
   const tabKey = pickerTabKey, idx = pickerIdx;
   document.getElementById("exercisePickerOverlay").style.display = "none";
   pickerTabKey = null; pickerIdx = -1;
@@ -2202,7 +2195,16 @@ function selectFromPicker(name){
     if(activeTab === tabKey){ renderStatStrip(); renderForm(); renderHistory(); }
     renderTabs();
   } else {
-    renameExercise(tabKey, idx, name);
+    const oldName = getExercises(tabKey)[idx];
+    const hasHistory = (cache[tabKey] || []).some(s => s.entries[oldName]);
+    // Picking a different preset is always a swap. A typed name might just be
+    // a correction of the old one, so ask before relabelling past sessions.
+    const isRename = !!isCustom && hasHistory && name !== oldName && !getExercises(tabKey).includes(name) && await showChoice(
+      `Is "${name}" a new name for "${oldName}", or a different exercise? A new name also relabels your past "${oldName}" sessions.`,
+      "Different exercise", "New name"
+    );
+    if(isRename) renameExercise(tabKey, idx, name);
+    else swapExercise(tabKey, idx, name, hasHistory);
     refreshExerciseUIs();
   }
 }
@@ -2216,7 +2218,7 @@ function openPickerCustom(){
 function handlePickerCustomKey(e){
   if(e.key === "Enter"){
     const val = e.target.value.trim();
-    if(val) selectFromPicker(val);
+    if(val) selectFromPicker(val, true);
   }
 }
 
@@ -2244,7 +2246,8 @@ function loadActiveDays(){
     const raw = localStorage.getItem(ACTIVE_DAYS_KEY);
     if(raw){
       const parsed = JSON.parse(raw);
-      if(Array.isArray(parsed) && parsed.length) return parsed.filter(k => CONFIG[k]);
+      const days = Array.isArray(parsed) ? parsed.filter(k => CONFIG[k]) : [];
+      if(days.length) return days;
     }
   }catch(e){}
   return [...DEFAULT_ACTIVE_DAYS];
@@ -2282,9 +2285,40 @@ function savePeople(){
   }
 }
 
+function loggedPersonIds(){
+  const ids = new Set();
+  Object.values(cache).forEach(sessions => sessions.forEach(s => Object.values(s.entries).forEach(e => {
+    Object.keys(e.sets || {}).forEach(id => {
+      if((e.sets[id] || []).some(set => typeof set.wt === "number" || set.reps)) ids.add(id);
+    });
+  })));
+  return ids;
+}
+
+const REMOVED_PEOPLE_KEY = "gymtracker:removedPeople";
+function loadRemovedPeople(){ try{ return JSON.parse(localStorage.getItem(REMOVED_PEOPLE_KEY)) || []; }catch(e){ return []; } }
+// People who aren't listed but still have logged data
+function restorablePeople(){
+  const removed = loadRemovedPeople();
+  return [...loggedPersonIds()].filter(id => !people.some(p => p.id === id))
+    .map(id => removed.find(p => p.id === id) || { id, name: id.charAt(0).toUpperCase() + id.slice(1) });
+}
+function restorePerson(id){
+  const p = restorablePeople().find(q => q.id === id);
+  if(!p) return;
+  const colorFree = p.color && !people.some(q => q.color === p.color);
+  people.push({ ...p, color: colorFree ? p.color : nextColor() });
+  savePeople();
+  renderPeopleSettings();
+  renderPtSettings();
+  renderTabs();
+}
+
 function nextPersonId(){
+  // never reuse the id of someone removed, or a new person inherits their log
+  const logged = loggedPersonIds();
   let n = people.length + 1;
-  while(people.some(p => p.id === "person" + n)) n++;
+  while(logged.has("person" + n) || people.some(p => p.id === "person" + n)) n++;
   return "person" + n;
 }
 
@@ -2549,6 +2583,22 @@ function getVisibleExercises(tabKey){
   return list;
 }
 
+// Puts a different exercise in this slot. Past sessions keep the old name.
+function swapExercise(tabKey, idx, newName, hasHistory){
+  const list = getExercises(tabKey);
+  const oldName = list[idx];
+  if(!newName || oldName === newName) return;
+  if(list.includes(newName)){
+    showToast("That exercise name is already used on this day");
+    return;
+  }
+  list[idx] = newName;
+  exercisesConfig[tabKey] = list;
+  saveExercises();
+  if(activeTab === tabKey){ renderStatStrip(); renderForm(); renderHistory(); }
+  if(hasHistory) showToast(`Swapped. ${oldName} history is kept and shows again if you add it back`);
+}
+
 function renameExercise(tabKey, idx, newName){
   newName = newName.trim();
   if(!newName) return;
@@ -2586,7 +2636,8 @@ function addExercise(tabKey){
   refreshExerciseUIs();
 }
 
-function resetExercisesToDefaults(tabKey){
+async function resetExercisesToDefaults(tabKey){
+  if(!(await showConfirm(`Replace your ${CONFIG[tabKey].label} exercise list with the defaults? Logged sessions stay saved.`))) return;
   exercisesConfig[tabKey] = [...CONFIG[tabKey].exercises];
   saveExercises();
   refreshExerciseUIs();
@@ -2617,8 +2668,7 @@ async function removeExercise(tabKey, idx){
 
 // Local calendar date, not UTC — toISOString() would roll a late-evening (or,
 // in UK summer time, just-after-midnight) session onto the wrong day.
-function todayStr(){
-  const d = new Date();
+function todayStr(d = new Date()){
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -2791,17 +2841,26 @@ function topSetWeight(sets){
   return vals.length ? Math.max(...vals) : null;
 }
 
+// Assisted weight is help, so less of it is the better result.
+function bestSetWeight(sets, assisted){
+  const vals = (sets || []).map(s => s.wt).filter(v => typeof v === "number");
+  return vals.length ? (assisted ? Math.min(...vals) : Math.max(...vals)) : null;
+}
+function isBetterWeight(a, b, assisted){
+  return assisted ? a < b : a > b;
+}
+
 function computeStatsFor(tabKey, exercise, personId){
   const sessions = cache[tabKey];
-  const wantAssisted = !!assistedState[exercise];
+  const wantAssisted = isAssisted(tabKey, exercise);
   let best = null, last = null;
   for(const s of sessions){
     const e = s.entries[exercise];
     if(!e) continue;
     if(!!e.assisted !== wantAssisted) continue;
-    const top = topSetWeight(getPersonSets(e, personId));
+    const top = bestSetWeight(getPersonSets(e, personId), wantAssisted);
     if(top !== null){
-      if(best === null || top > best) best = top;
+      if(best === null || isBetterWeight(top, best, wantAssisted)) best = top;
       last = top;
     }
   }
@@ -2834,7 +2893,7 @@ function renderWeightPrefillSetting(){
 // Sets from the most recent session where this person logged a weight for
 // the exercise, using the same assisted/unassisted filter as computeStatsFor.
 function lastSessionSetsFor(tabKey, exercise, personId){
-  const wantAssisted = !!assistedState[exercise];
+  const wantAssisted = isAssisted(tabKey, exercise);
   let lastSets = null;
   for(const s of (cache[tabKey] || [])){
     const e = s.entries[exercise];
@@ -3160,10 +3219,10 @@ function renderStatStrip(){
   getVisibleExercises(activeTab).forEach(ex=>{
     const card = document.createElement("div");
     card.className = "stat-card";
-    let rows = `<div class="ex-name">${ex}</div>`;
+    let rows = `<div class="ex-name">${escapeHtmlText(ex)}</div>`;
     people.forEach(p=>{
       const st = computeStatsFor(activeTab, ex, p.id);
-      rows += `<div class="row best"><span class="who">Best <span style="color:${p.color};font-weight:700;">${p.name}</span></span><span class="val">${st.best ?? "–"}</span></div>`;
+      rows += `<div class="row best"><span class="who">Best <span style="color:${p.color};font-weight:700;">${escapeHtmlText(p.name)}</span></span><span class="val">${st.best ?? "–"}</span></div>`;
     });
     card.innerHTML = rows;
     strip.appendChild(card);
@@ -3171,14 +3230,22 @@ function renderStatStrip(){
   applyStatsCollapsedState();
 }
 
+// Tapping into a suggested value counts as confirming it (same as PT mode), so
+// an exercise done exactly as suggested doesn't need retyping to be saved.
+function confirmSuggestedInput(input, exName, personId){
+  if(!input.classList.contains("prefilled")) return;
+  input.classList.remove("prefilled");
+  recordDraftValue(activeTab, exName, personId, input.dataset.set, input.dataset.field, input.value);
+}
+
 function setBoxHtml(exIndex, person, setIndex, set, exName, personId){
   const isDuration = DURATION_EXERCISES.has(exName);
   const isCardio = CARDIO_EXERCISES.has(exName);
   const wtVal = set.wt !== null && set.wt !== undefined ? set.wt : "";
-  const repsVal = set.reps || "";
+  const repsVal = escapeHtmlText(set.reps);
   const wtClass = (set.wt !== null && set.wt !== undefined && !set.wtIsDraft) ? "prefilled" : "";
   const repsClass = (set.reps && !set.repsIsDraft) ? "prefilled" : "";
-  const safeExName = (exName || "").replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+  const safeExName = escapeJsArg(exName);
   const repsOninput = isCardio
     ? `this.classList.remove('prefilled'); recordDraftValue(activeTab,'${safeExName}','${personId}',${setIndex},'reps',this.value);`
     : `this.classList.remove('prefilled'); updateRepsInputColor(this,'${personId}'); checkOverloadHint(${exIndex},'${personId}'); recordDraftValue(activeTab,'${safeExName}','${personId}',${setIndex},'reps',this.value);`;
@@ -3187,16 +3254,16 @@ function setBoxHtml(exIndex, person, setIndex, set, exName, personId){
         <input type="text" inputmode="${isCardio ? "decimal" : "numeric"}" placeholder="${isCardio ? "km" : "reps"}"
           class="${repsClass}" value="${repsVal}"
           data-ex="${exIndex}" data-person="${person}" data-set="${setIndex}" data-field="reps"
-          oninput="${repsOninput}" onfocus="this.select()">
+          oninput="${repsOninput}" onfocus="this.select(); confirmSuggestedInput(this,'${safeExName}','${personId}')">
       </div>`;
   return `
     <div class="set-col">
       <div class="set-label">SET ${setIndex + 1}</div>
       <div class="mini-box wt-box">
-        <input type="number" step="${(isDuration || isCardio) ? "1" : "0.1"}" inputmode="decimal" placeholder="${isDuration ? "sec" : (isCardio ? "min" : "kg")}"
+        <input type="number" step="any" inputmode="decimal" placeholder="${isDuration ? "sec" : (isCardio ? "min" : "kg")}"
           class="${wtClass}" value="${wtVal}"
           data-ex="${exIndex}" data-person="${person}" data-set="${setIndex}" data-field="wt"
-          oninput="this.classList.remove('prefilled'); updateWeightInputColor(this,'${safeExName}','${personId}'); recordDraftValue(activeTab,'${safeExName}','${personId}',${setIndex},'wt',this.value);" onfocus="this.select()">
+          oninput="this.classList.remove('prefilled'); updateWeightInputColor(this,'${safeExName}','${personId}'); recordDraftValue(activeTab,'${safeExName}','${personId}',${setIndex},'wt',this.value);" onfocus="this.select(); confirmSuggestedInput(this,'${safeExName}','${personId}')">
       </div>
       ${repsBoxHtml}
     </div>
@@ -3209,6 +3276,7 @@ function checkOverloadHint(exIndex, personId){
   let maxReps = 0;
   let minReps = null;
   const target = getPersonRepsTarget(personId);
+  const assisted = isAssisted(activeTab, getExercises(activeTab)[exIndex]);
   document.querySelectorAll(`[data-ex="${exIndex}"][data-person="${personId}"][data-field="reps"]`).forEach(inp=>{
     const n = parseInt(inp.value, 10);
     if(isNaN(n) || n <= 0) return;
@@ -3218,11 +3286,11 @@ function checkOverloadHint(exIndex, personId){
   hint.classList.remove("overload-hint-warn");
   if(maxReps >= 15){
     hint.style.display = "block";
-    hint.textContent = `${maxReps} reps is high — try adding weight and aiming for ~5–8 reps next session.`;
+    hint.textContent = `${maxReps} reps is high — try ${assisted ? "using less help" : "adding weight"} and aiming for ~5–8 reps next session.`;
   } else if(minReps !== null && minReps <= Math.max(2, Math.floor(target / 2))){
     hint.style.display = "block";
     hint.classList.add("overload-hint-warn");
-    hint.textContent = `Only ${minReps} rep${minReps === 1 ? "" : "s"} on a set — that weight may be too heavy. Try dropping it a little on the next set.`;
+    hint.textContent = `Only ${minReps} rep${minReps === 1 ? "" : "s"} on a set — ${assisted ? "try a little more help" : "that weight may be too heavy. Try dropping it a little"} on the next set.`;
   } else {
     hint.style.display = "none";
   }
@@ -3262,8 +3330,9 @@ function updateWeightInputColor(input, exName, personId){
   if(isNaN(val)) return;
   const stats = computeStatsFor(activeTab, exName, personId);
   if(stats.best === null || stats.best <= 0) return;
-  input.style.color = trackGradientColor(val, stats.best, getPersonColor(personId));
-  if(val > stats.best) input.style.fontWeight = "800";
+  const assisted = isAssisted(activeTab, exName);
+  input.style.color = trackGradientColor(assisted ? 2 * stats.best - val : val, stats.best, getPersonColor(personId));
+  if(isBetterWeight(val, stats.best, assisted)) input.style.fontWeight = "800";
 }
 
 function updateRepsInputColor(input, personId){
@@ -3295,6 +3364,24 @@ function colorizeFormInputs(){
 
 let collapsedExercises = {};
 
+function getEditingSession(tabKey){
+  const id = formDrafts[tabKey] && formDrafts[tabKey].editingId;
+  return id ? (cache[tabKey] || []).find(s => s.id === id) || null : null;
+}
+
+// While editing, the form shows as many sets as the session really has, not
+// the usual count, so saving can't drop sets or invent extra ones.
+function formSetCount(tabKey, ex){
+  const usual = exSetCounts[ex] ?? defaultSetCount;
+  const sess = getEditingSession(tabKey);
+  if(!sess) return usual;
+  const override = (formDrafts[tabKey].setCounts || {})[ex];
+  if(override) return override;
+  const entry = sess.entries[ex];
+  const lengths = Object.values((entry && entry.sets) || {}).map(sets => sets.length);
+  return Math.max(0, ...lengths) || usual;
+}
+
 function toggleExerciseCollapse(exName){
   collapsedExercises[exName] = !collapsedExercises[exName];
   renderForm();
@@ -3307,27 +3394,28 @@ function renderForm(){
   const draftValues = (draft && draft.values) || {};
   const dateVal = (draft && draft.date) || todayStr();
   const editingId = draft && draft.editingId;
+  const isEditing = !!getEditingSession(activeTab);
   const hasDraftValues = !!(draft && draft.values && Object.keys(draft.values).length);
   let html = `
     <div class="date-row">
       <label for="sessionDate">Date</label>
-      <input type="date" id="sessionDate" value="${dateVal}" onchange="recordDraftDate(activeTab, this.value)">
+      <input type="date" id="sessionDate" value="${dateVal}"${draft && draft.date ? "" : ' data-auto="1"'} onchange="recordDraftDate(activeTab, this.value)">
       ${(!editingId && hasDraftValues) ? `<button type="button" class="reset-form-btn" onclick="resetTodayForm()">Reset</button>` : ""}
     </div>
   `;
   getExercises(activeTab).forEach((ex, i)=>{
-    const safeName = ex.replace(/\\/g,"\\\\").replace(/'/g,"\\'");
-    const count = exSetCounts[ex] ?? defaultSetCount;
-    const assisted = !!assistedState[ex];
+    const safeName = escapeJsArg(ex);
+    const count = formSetCount(activeTab, ex);
+    const assisted = isAssisted(activeTab, ex);
     const infoBtn = EXERCISE_INFO[ex]
       ? `<button type="button" class="ex-info-btn" onclick="showExerciseInfo('${safeName}')" aria-label="Exercise info">i</button>`
       : "";
     const plateBtn = advancedMode ? `<button type="button" class="ex-info-btn" style="font-style:normal;" onclick="openPlateCalc('${safeName}')" aria-label="Plate calculator">${ICON.dumbbell}</button>` : "";
     const btnGroup = `<div style="display:flex;gap:6px;">${infoBtn}${plateBtn}</div>`;
     const isCollapsed = !!collapsedExercises[ex];
-    html += `<div class="exercise-block${isCollapsed?" ex-collapsed":""}" data-ex-name="${safeName}">
+    html += `<div class="exercise-block${isCollapsed?" ex-collapsed":""}" data-ex-name="${escapeHtmlText(ex)}">
       <div class="exercise-title-row">
-        <div class="exercise-title${isCollapsed?" ex-title-collapsed":""}" onclick="toggleExerciseCollapse('${safeName}')">${ex}</div>
+        <div class="exercise-title${isCollapsed?" ex-title-collapsed":""}" onclick="toggleExerciseCollapse('${safeName}')">${escapeHtmlText(ex)}</div>
         ${btnGroup}
       </div>
       <div class="exercise-collapsible">
@@ -3343,8 +3431,8 @@ function renderForm(){
         const repsIsDraft = repsDK in draftValues;
         // Suggested weight follows the Settings choice (all-time best by
         // default, or last session's numbers); reps default to the target.
-        const wt = wtIsDraft ? (draftValues[wtDK] === "" ? null : parseFloat(draftValues[wtDK])) : suggestedWeight(activeTab, ex, p.id, si);
-        const reps = repsIsDraft ? draftValues[repsDK] : (CARDIO_EXERCISES.has(ex) ? "" : String(getPersonRepsTarget(p.id)));
+        const wt = wtIsDraft ? (draftValues[wtDK] === "" ? null : parseFloat(draftValues[wtDK])) : (isEditing ? null : suggestedWeight(activeTab, ex, p.id, si));
+        const reps = repsIsDraft ? draftValues[repsDK] : (isEditing || CARDIO_EXERCISES.has(ex) ? "" : String(getPersonRepsTarget(p.id)));
         return { wt, reps, wtIsDraft, repsIsDraft };
       });
       // Notes never carry forward from the last session — they're specific
@@ -3359,11 +3447,11 @@ function renderForm(){
       let noteHtml = "";
       if(advancedMode && commentsEnabled){
         noteHtml = showNoteInput
-          ? `<input type="text" class="note-input" placeholder="Notes (optional)" value="${noteVal.replace(/"/g,"&quot;")}" data-ex="${i}" data-person="${p.id}" data-field="note" oninput="recordDraftNote(activeTab,'${safeName}','${p.id}',this.value)">`
+          ? `<input type="text" class="note-input" placeholder="Notes (optional)" value="${escapeHtmlText(noteVal)}" data-ex="${i}" data-person="${p.id}" data-field="note" oninput="recordDraftNote(activeTab,'${safeName}','${p.id}',this.value)">`
           : `<button type="button" class="add-note-link" onclick="revealNoteField(${i},'${p.id}')">+ Add note</button>`;
       }
       html += `
-        <div class="p-label" style="color:${p.color};${pi > 0 ? "margin-top:10px;" : ""}">${p.name.toUpperCase()}</div>
+        <div class="p-label" style="color:${p.color};${pi > 0 ? "margin-top:10px;" : ""}">${escapeHtmlText(p.name.toUpperCase())}</div>
         <div class="set-row">
           ${sets.map((set, si) => setBoxHtml(i, p.id, si, set, ex, p.id)).join("")}
           ${count > 1 ? `<div class="set-col copy-set-col"><div class="set-label">&nbsp;</div><button type="button" class="copy-set-btn" onclick="copySetOneToAll(${i},'${p.id}','${safeName}')" aria-label="Copy set 1 into all sets" title="Copy set 1 into all sets">⧉</button></div>` : ""}
@@ -3394,6 +3482,7 @@ function renderForm(){
     }
     html += `<p style="text-align:center;font-size:12px;color:var(--muted);margin:10px 0 2px 0;">${lastMsg}</p>`;
   }
+  if(!editingId) html += `<p style="text-align:center;font-size:12px;color:var(--muted);margin:6px 0 2px 0;">Only exercises you type into or tap are saved.</p>`;
   html += `<button type="submit" id="saveBtn">${editingId ? "Update" : "Log"} ${cfg.label} Session</button>`;
   const editingBanner = editingId
     ? `<div class="editing-banner">✎ Editing the ${fmtDate(dateVal)} session <button type="button" class="editing-cancel-btn" onclick="cancelEditSession()">Cancel</button></div>`
@@ -3416,10 +3505,9 @@ function renderHistory(){
   }
   // precompute running bests in chronological order so we can flag PRs per row
   const chrono = [...cache[activeTab]].sort((a,b)=> a.date.localeCompare(b.date) || (a.id||"").localeCompare(b.id||""));
-  const runningBest = {}; // ex -> personId -> best so far
+  const runningBest = {}, lastTop = {}; // ex|assisted -> personId -> weight
   const prFlags = {}; // sessionId|ex -> personId -> bool
   const regFlags = {};
-  let prevRow = null;
   chrono.forEach(s=>{
     getVisibleExercises(activeTab).forEach(ex=>{
       const e = s.entries[ex];
@@ -3427,18 +3515,19 @@ function renderHistory(){
       if(!e){ return; }
       prFlags[flagKey] = {};
       regFlags[flagKey] = {};
-      runningBest[ex] = runningBest[ex] || {};
+      const assisted = !!e.assisted;
+      const modeKey = ex + "|" + assisted;
+      const best = runningBest[modeKey] = runningBest[modeKey] || {};
+      const last = lastTop[modeKey] = lastTop[modeKey] || {};
       people.forEach(p=>{
-        const top = topSetWeight(getPersonSets(e, p.id));
+        const top = bestSetWeight(getPersonSets(e, p.id), assisted);
         if(top === null) return;
-        const prevBest = runningBest[ex][p.id];
-        prFlags[flagKey][p.id] = (prevBest === undefined || top >= prevBest);
-        runningBest[ex][p.id] = Math.max(prevBest ?? -Infinity, top);
-        const prevVal = prevRow && prevRow.entries[ex] ? topSetWeight(getPersonSets(prevRow.entries[ex], p.id)) : null;
-        regFlags[flagKey][p.id] = (prevVal !== null && top < prevVal);
+        prFlags[flagKey][p.id] = best[p.id] === undefined || !isBetterWeight(best[p.id], top, assisted);
+        regFlags[flagKey][p.id] = last[p.id] !== undefined && isBetterWeight(last[p.id], top, assisted);
+        if(prFlags[flagKey][p.id]) best[p.id] = top;
+        last[p.id] = top;
       });
     });
-    prevRow = s;
   });
 
   container.innerHTML = "";
@@ -3464,18 +3553,18 @@ function renderHistory(){
       let valsHtml = "";
       let setsHtml = "";
       people.forEach(p=>{
-        const top = topSetWeight(getPersonSets(e, p.id));
+        const top = bestSetWeight(getPersonSets(e, p.id), !!e.assisted);
         const display = top !== null ? top : "–";
         const cls = top !== null ? (pf[p.id] ? "pr-val" : (rf[p.id] ? "reg-val" : "")) : "";
         valsHtml += `<span class="${cls}">${display}</span>`;
         const summary = setsSummary(getPersonSets(e, p.id), ex);
         if(summary){
-          setsHtml += (setsHtml ? " · " : "") + `<span style="color:${p.color};font-weight:700;">${p.name}:</span> ${summary}`;
+          setsHtml += (setsHtml ? " · " : "") + `<span style="color:${p.color};font-weight:700;">${escapeHtmlText(p.name)}:</span> ${summary}`;
         }
       });
       inner += `
         <div class="hex">
-          <span class="name">${ex}</span>
+          <span class="name">${escapeHtmlText(ex)}</span>
           <span class="vals">${valsHtml}</span>
         </div>
       `;
@@ -3505,36 +3594,40 @@ function setsSummary(sets, ex){
   if(CARDIO_EXERCISES.has(ex)){
     return sets
       .filter(s => (s.wt !== null && s.wt !== undefined) || s.reps)
-      .map(s => [s.wt !== null && s.wt !== undefined ? `${s.wt}min` : null, s.reps ? `${s.reps}km` : null].filter(Boolean).join(", "))
+      .map(s => [s.wt !== null && s.wt !== undefined ? `${s.wt}min` : null, s.reps ? `${escapeHtmlText(s.reps)}km` : null].filter(Boolean).join(", "))
       .join(" · ");
   }
   return sets
     .filter(s => s.wt !== null || s.reps)
-    .map(s => (s.wt !== null ? s.wt : "?") + (s.reps ? `x${s.reps}` : ""))
+    .map(s => (s.wt !== null ? s.wt : "?") + (s.reps ? `x${escapeHtmlText(s.reps)}` : ""))
     .join(", ");
 }
 
 function escapeHtmlText(str){
   return String(str || "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+// For a string inside '…' in an inline handler attribute
+function escapeJsArg(str){
+  return escapeHtmlText(String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
 }
 
 function notesSummaryHtml(entry){
   if(!entry || !entry.notes) return "";
   const parts = people
     .filter(p => entry.notes[p.id])
-    .map(p => `<span style="color:${p.color};font-weight:700;">${p.name}:</span> ${escapeHtmlText(entry.notes[p.id])}`);
+    .map(p => `<span style="color:${p.color};font-weight:700;">${escapeHtmlText(p.name)}:</span> ${escapeHtmlText(entry.notes[p.id])}`);
   return parts.length ? `<div class="hex-note">${parts.join(" · ")}</div>` : "";
 }
 
 function editSession(tabKey, id){
   const sess = (cache[tabKey] || []).find(s => s.id === id);
   if(!sess) return;
-  const values = {};
+  const values = {}, assisted = {};
   getExercises(tabKey).forEach(ex=>{
     const entry = sess.entries[ex];
     if(!entry) return;
-    assistedState[ex] = !!entry.assisted;
+    assisted[ex] = !!entry.assisted;
     collapsedExercises[ex] = false; // make sure the values being edited are actually visible
     people.forEach(p=>{
       const sets = getPersonSets(entry, p.id);
@@ -3545,8 +3638,10 @@ function editSession(tabKey, id){
       values[noteDraftKey(ex, p.id)] = (entry.notes && entry.notes[p.id]) || "";
     });
   });
-  saveAssistedState();
-  formDrafts[tabKey] = { date: sess.date, values, editingId: sess.id };
+  // unsaved sets already typed for a new session come back once the edit ends
+  const current = formDrafts[tabKey];
+  const stash = current && (current.editingId ? current.stash : current);
+  formDrafts[tabKey] = { date: sess.date, values, assisted, editingId: sess.id, stash };
   saveFormDrafts();
   const openEdit = () => {
     if(formCollapsed){
@@ -3598,6 +3693,7 @@ async function deleteSession(tabKey, id){
   renderForm();
   renderHistory();
   showToast(`Deleted ${label}`);
+  autoPushToGithub();
 }
 
 function showToast(msg, type){
@@ -3615,7 +3711,7 @@ function showToast(msg, type){
 async function handleSave(evt){
   evt.preventDefault();
   const cfg = CONFIG[activeTab];
-  const date = document.getElementById("sessionDate").value;
+  const date = currentFormDate();
   if(!date){ showToast("Pick a date first"); return; }
 
   function readSets(exIndex, personId, count){
@@ -3640,10 +3736,11 @@ async function handleSave(evt){
   let prCount = 0, regCount = 0;
   let anyValue = false;
   const personSummaries = {};
-  people.forEach(p => { personSummaries[p.id] = { volume: 0, exercises: [] }; });
+  people.forEach(p => { personSummaries[p.id] = { volume: 0, exercises: [], skipped: [] }; });
 
   const draft = formDrafts[activeTab];
   const editingId = (draft && draft.editingId) || null;
+  const editing = getEditingSession(activeTab);
 
   // capture the last session strictly before this date now, before cache is
   // mutated below, so the summary can show a volume delta against it — the
@@ -3654,56 +3751,70 @@ async function handleSave(evt){
   people.forEach(p => { prevVolumes[p.id] = prevSession ? computePersonVolume(prevSession, activeTab, p.id) : null; });
 
   getExercises(activeTab).forEach((ex, i)=>{
-    const sets = {};
-    const notes = {};
-    const count = exSetCounts[ex] ?? defaultSetCount;
+    const prevEntry = editing && editing.entries[ex];
+    // keep sets and notes of anyone no longer in the people list
+    const sets = {}, notes = {};
+    if(prevEntry){
+      Object.assign(sets, prevEntry.sets);
+      Object.assign(notes, prevEntry.notes);
+      people.forEach(p => { delete sets[p.id]; delete notes[p.id]; });
+    }
+    const count = formSetCount(activeTab, ex);
     people.forEach(p => {
-      const personSets = readSets(i, p.id, count);
-      // "has any data" = what will actually get saved and shown in history —
-      // includes carried-forward/prefilled values, not just freshly typed
-      // ones. The session-summary breakdown below must use this (not
-      // hasRealData) so its exercise list and its total-volume figure agree —
-      // volume is summed over everything saved, so the list has to match.
-      const hasAnyData = personSets.some(s => s.wt !== null || s.reps.trim() !== "");
-      if(hasAnyData) anyValue = true;
-      const hasRealData = personSets.some(s => s.wtReal || s.repsReal);
-      if(hasRealData){
-        // any field still blank at save time on an exercise the user
-        // actually engaged with this session defaults to 0 rather than
-        // being left null/blank
+      let personSets = readSets(i, p.id, count);
+      const isBlank = s => s.wt === null && s.reps.trim() === "";
+      if(editing){
+        // save exactly what the form shows, minus sets with nothing in them at the end
+        while(personSets.length && isBlank(personSets[personSets.length - 1])) personSets.pop();
+      } else if(personSets.some(s => s.wtReal || s.repsReal)){
+        // the exercise was done: keep its untouched sets at their suggested
+        // weight, but not ones where there's no weight to suggest
+        personSets = personSets.filter(s => s.wtReal || s.repsReal || s.wt !== null);
         personSets.forEach(s => {
           if(s.wt === null) s.wt = 0;
           if(s.reps.trim() === "") s.reps = "0";
         });
+      } else {
+        personSets = [];
+        personSummaries[p.id].skipped.push(ex);
       }
-      sets[p.id] = personSets.map(({wt, reps}) => ({wt, reps}));
+      // "has any data" = what will actually get saved and shown in history.
+      // The session-summary breakdown below must use the same condition so
+      // its exercise list and its total-volume figure agree.
+      const hasAnyData = personSets.length > 0;
+      if(hasAnyData){
+        anyValue = true;
+        sets[p.id] = personSets.map(({wt, reps}) => ({wt, reps}));
+      }
 
-      const noteInput = document.querySelector(`[data-ex="${i}"][data-person="${p.id}"][data-field="note"]`);
-      const noteVal = noteInput ? noteInput.value.trim() : "";
+      // the note field isn't on screen in Simple mode, so fall back to the draft
+      const noteInput = document.querySelector(`#logForm [data-ex="${i}"][data-person="${p.id}"][data-field="note"]`);
+      const noteVal = (noteInput ? noteInput.value : ((draft && draft.values[noteDraftKey(ex, p.id)]) || "")).trim();
       if(noteVal){
         notes[p.id] = noteVal;
         anyValue = true;
       }
 
-      const top = topSetWeight(sets[p.id]);
+      const assisted = isAssisted(activeTab, ex);
+      const top = bestSetWeight(sets[p.id], assisted);
       const st = computeStatsFor(activeTab, ex, p.id);
       let isPR = false, isReg = false;
       if(top !== null){
-        if(st.best !== null && top > st.best){ prCount++; isPR = true; }
-        if(st.last !== null && top < st.last){ regCount++; isReg = true; }
+        if(st.best !== null && isBetterWeight(top, st.best, assisted)){ prCount++; isPR = true; }
+        if(st.last !== null && isBetterWeight(st.last, top, assisted)){ regCount++; isReg = true; }
       }
       if(hasAnyData){
         personSummaries[p.id].exercises.push({
           ex, sets: sets[p.id], isPR, isReg,
-          tip: exerciseTip(ex, sets[p.id], getPersonRepsTarget(p.id))
+          tip: exerciseTip(ex, sets[p.id], getPersonRepsTarget(p.id), assisted)
         });
       }
     });
-    entries[ex] = { sets, assisted: !!assistedState[ex], notes };
+    if(Object.keys(sets).length || Object.keys(notes).length) entries[ex] = { sets, assisted: isAssisted(activeTab, ex), notes };
   });
 
   if(!anyValue){
-    if(!(await showConfirm("Nothing's filled in — save an empty session anyway?"))){
+    if(!(await showConfirm(editing ? "Nothing's filled in — save an empty session anyway?" : "You haven't typed into or tapped any sets, so there's nothing to save. Save an empty session anyway?"))){
       return;
     }
   }
@@ -3756,14 +3867,14 @@ async function handleSave(evt){
 // Same thresholds as the live drop-weight/add-weight hint on the log form,
 // but evaluated once against the final saved sets so the summary can point
 // out what to change next time without the user having to notice it live.
-function exerciseTip(ex, sets, target){
+function exerciseTip(ex, sets, target, assisted){
   if(DURATION_EXERCISES.has(ex) || CARDIO_EXERCISES.has(ex)) return null;
   const repsVals = (sets || []).map(s => parseInt(s.reps, 10)).filter(n => !isNaN(n) && n > 0);
   if(!repsVals.length) return null;
   const maxReps = Math.max(...repsVals);
   const minReps = Math.min(...repsVals);
-  if(maxReps >= 15) return `Add weight — ${maxReps} reps is high for a working set.`;
-  if(target > 0 && minReps <= Math.max(2, Math.floor(target / 2))) return `Try a lighter weight — only ${minReps} reps on a set.`;
+  if(maxReps >= 15) return `${assisted ? "Use less help" : "Add weight"} — ${maxReps} reps is high for a working set.`;
+  if(target > 0 && minReps <= Math.max(2, Math.floor(target / 2))) return `Try ${assisted ? "more help" : "a lighter weight"} — only ${minReps} reps on a set.`;
   return null;
 }
 
@@ -3786,11 +3897,11 @@ function personSessionSummaryHtml(p, summary, prevVolume){
   if(!summary || summary.exercises.length === 0) return "";
   const prNames = summary.exercises.filter(e => e.isPR).map(e => e.ex);
   const prBanner = prNames.length
-    ? `<div class="pb-banner">🎉 New PB${prNames.length > 1 ? "s" : ""} for <strong>${p.name}</strong>! ${prNames.map(n => `<span class="pb-chip">${n}</span>`).join("")}</div>`
+    ? `<div class="pb-banner">🎉 New PB${prNames.length > 1 ? "s" : ""} for <strong>${escapeHtmlText(p.name)}</strong>! ${prNames.map(n => `<span class="pb-chip">${escapeHtmlText(n)}</span>`).join("")}</div>`
     : "";
   const exListHtml = summary.exercises.map(e => `
     <div class="session-summary-ex">
-      <span class="name">${e.ex}${e.isPR ? ' <span class="pr-badge">PR</span>' : (e.isReg ? ' <span class="reg-badge">↓</span>' : "")}</span>
+      <span class="name">${escapeHtmlText(e.ex)}${e.isPR ? ' <span class="pr-badge">PR</span>' : (e.isReg ? ' <span class="reg-badge">↓</span>' : "")}</span>
       <span class="vals">${setsSummary(e.sets, e.ex)}</span>
     </div>
   `).join("");
@@ -3808,15 +3919,16 @@ function personSessionSummaryHtml(p, summary, prevVolume){
   const tipsHtml = tipped.length ? `
     <div class="session-summary-tips">
       <div class="session-summary-tips-title">Next session</div>
-      ${tipped.map(e => `<div class="session-summary-tip"><strong>${e.ex}:</strong> ${e.tip}</div>`).join("")}
+      ${tipped.map(e => `<div class="session-summary-tip"><strong>${escapeHtmlText(e.ex)}:</strong> ${e.tip}</div>`).join("")}
     </div>
   ` : "";
   return `
     <div class="session-summary-person">
-      <div class="session-summary-person-name" style="color:${p.color};">${p.name}</div>
+      <div class="session-summary-person-name" style="color:${p.color};">${escapeHtmlText(p.name)}</div>
       ${prBanner}
       ${exListHtml}
       ${volHtml ? `<div class="session-summary-volume">${volHtml}</div>` : ""}
+      ${summary.skipped.length ? `<div class="pt-skipped">Not saved (nothing typed): ${escapeHtmlText(summary.skipped.join(", "))}</div>` : ""}
       ${tipsHtml}
     </div>
   `;
@@ -3861,27 +3973,41 @@ function togglePtMode(){
   } else {
     ptSummaryResult = null;
     ptLastFinish = null;
-    switchTab(lastActiveDayTab || activeDays[0] || "push");
+    switchTab(activeDays.includes(lastActiveDayTab) ? lastActiveDayTab : activeDays[0]);
   }
 }
 
-// Snapshots the day about to be displayed, then silently advances the
-// persisted pointer past any rest/active-recovery day (they have no Finish
-// tap) — training days only advance via finishPtDay(). The snapshot means
-// the screen still shows that rest/recovery day's content for this viewing,
-// even though the pointer has already moved on to the next one. Only called
-// at PT-mode-entry points (toggle-on, app launch, post-Finish "Continue") —
-// freely tapping any other day tab is pure browsing and never advances or
-// auto-advances anything, same as picking a Classic-mode day tab.
+// A rest/recovery day has no Finish tap, so it lasts one calendar day: the
+// programme moves past it only once that date is over, however often the app is
+// opened. Called at PT-mode-entry points (toggle-on, app launch, return to the
+// app, post-Finish "Continue"); tapping a day tab never advances anything.
+const PT_REST_KEY = "gymtracker:ptRestDay"; // { index, date } the current rest day stands for
+function loadPtRestDay(){ try{ return JSON.parse(localStorage.getItem(PT_REST_KEY)); }catch(e){ return null; } }
+function savePtRestDay(index, date){ try{ localStorage.setItem(PT_REST_KEY, JSON.stringify({ index, date })); }catch(e){} }
+function dayAfter(iso){
+  const d = new Date(iso + "T12:00:00");
+  d.setDate(d.getDate() + 1);
+  return todayStr(d);
+}
+function isPtTrainingDay(index){
+  return PT_PROGRAM[index].type === "training";
+}
 function mountPtDay(){
   ptSummaryResult = null;
   ptLastFinish = null;
-  ptViewDayIndex = ptCurrentDayIndex;
-  const day = PT_PROGRAM[ptViewDayIndex];
-  if(day && (day.type === "rest" || day.type === "activeRecovery")){
+  const today = todayStr();
+  while(!isPtTrainingDay(ptCurrentDayIndex)){
+    let rest = loadPtRestDay();
+    if(!rest || rest.index !== ptCurrentDayIndex){
+      rest = { index: ptCurrentDayIndex, date: today };
+      savePtRestDay(rest.index, rest.date);
+    }
+    if(rest.date >= today) break;
     ptCurrentDayIndex = (ptCurrentDayIndex + 1) % PT_PROGRAM.length;
     savePtDayIndex();
+    savePtRestDay(ptCurrentDayIndex, dayAfter(rest.date));
   }
+  ptViewDayIndex = ptCurrentDayIndex;
 }
 
 function minutesRangeText(range){
@@ -3921,7 +4047,7 @@ function renderPtRestView(container, day){
 }
 
 function renderPtActiveRecoveryView(container, day){
-  const cardioOptions = getExercises("cardio").map(ex => `<option value="${ex}">${ex}</option>`).join("");
+  const cardioOptions = getExercises("cardio").map(ex => `<option value="${escapeHtmlText(ex)}">${escapeHtmlText(ex)}</option>`).join("");
   container.innerHTML = `
     <div class="pt-day-header"><span class="pt-day-label">${day.titleLabel}</span><span class="pt-day-sub">${day.dayOfWeekHint}</span></div>
     <div class="pt-placeholder-card">
@@ -3932,7 +4058,7 @@ function renderPtActiveRecoveryView(container, day){
           <select id="ptActivitySelect">${cardioOptions}</select>
         </div>
         <div class="set-row" style="margin-top:10px;">
-          <div class="set-col"><div class="set-label">MIN</div><div class="mini-box wt-box"><input type="number" step="1" inputmode="decimal" id="ptActivityMinutes" placeholder="min"></div></div>
+          <div class="set-col"><div class="set-label">MIN</div><div class="mini-box wt-box"><input type="number" step="any" inputmode="decimal" id="ptActivityMinutes" placeholder="min"></div></div>
           <div class="set-col"><div class="set-label">KM</div><div class="mini-box reps-box"><input type="text" inputmode="decimal" id="ptActivityKm" placeholder="km"></div></div>
         </div>
         <button type="button" class="pt-finish-btn" onclick="logPtActivity()">Log activity</button>
@@ -3959,6 +4085,7 @@ function logPtActivity(){
   saveTab("cardio");
   renderTabs();
   showToast("Activity logged");
+  autoPushToGithub();
   minInput.value = ""; kmInput.value = "";
 }
 
@@ -4005,8 +4132,9 @@ function ptDraftValueKey(tabKey, exName, setIndex, field){
 function recordPtDraftValue(dayIndex, blockIndex, setIndex, field, value){
   const { tabKey, exName } = ptBlockContext(dayIndex, blockIndex);
   if(!exName) return;
-  if(!ptFormDrafts[dayIndex]) ptFormDrafts[dayIndex] = { values: {} };
-  ptFormDrafts[dayIndex].values[ptDraftValueKey(tabKey, exName, setIndex, field)] = value;
+  const id = ptDraftId(dayIndex);
+  if(!ptFormDrafts[id]) ptFormDrafts[id] = { values: {} };
+  ptFormDrafts[id].values[ptDraftValueKey(tabKey, exName, setIndex, field)] = value;
   savePtFormDrafts();
 }
 
@@ -4018,8 +4146,9 @@ function updatePtWeightInputColor(input, dayIndex, blockIndex){
   const { tabKey, exName } = ptBlockContext(dayIndex, blockIndex);
   const stats = computeStatsFor(tabKey, exName, primaryPersonId);
   if(stats.best === null || stats.best <= 0) return;
-  input.style.color = trackGradientColor(val, stats.best, getPersonColor(primaryPersonId));
-  if(val > stats.best) input.style.fontWeight = "800";
+  const assisted = isAssisted(tabKey, exName);
+  input.style.color = trackGradientColor(assisted ? 2 * stats.best - val : val, stats.best, getPersonColor(primaryPersonId));
+  if(isBetterWeight(val, stats.best, assisted)) input.style.fontWeight = "800";
 }
 
 function updatePtRepsInputColor(input, dayIndex, blockIndex){
@@ -4040,6 +4169,8 @@ function checkPtOverloadHint(dayIndex, blockIndex){
   const hint = document.getElementById(`overloadHint-${blockKey}-${primaryPersonId}`);
   if(!hint) return;
   const bottom = Array.isArray(block.repRange) ? block.repRange[0] : (block.repRange || 0);
+  const { tabKey, exName } = ptBlockContext(dayIndex, blockIndex);
+  const assisted = isAssisted(tabKey, exName);
   let maxReps = 0, minReps = null;
   document.querySelectorAll(`[data-ex="${blockKey}"][data-field="reps"]`).forEach(inp=>{
     const n = parseInt(inp.value, 10);
@@ -4050,11 +4181,11 @@ function checkPtOverloadHint(dayIndex, blockIndex){
   hint.classList.remove("overload-hint-warn");
   if(maxReps >= 15){
     hint.style.display = "block";
-    hint.textContent = `${maxReps} reps is high — try adding weight next time.`;
+    hint.textContent = `${maxReps} reps is high — try ${assisted ? "less help" : "adding weight"} next time.`;
   } else if(bottom > 0 && minReps !== null && minReps <= Math.max(2, Math.floor(bottom / 2))){
     hint.style.display = "block";
     hint.classList.add("overload-hint-warn");
-    hint.textContent = `Only ${minReps} rep${minReps === 1 ? "" : "s"} on a set — that weight may be too heavy.`;
+    hint.textContent = `Only ${minReps} rep${minReps === 1 ? "" : "s"} on a set — ${assisted ? "try more help" : "that weight may be too heavy"}.`;
   } else {
     hint.style.display = "none";
   }
@@ -4094,14 +4225,14 @@ function ptInputChanged(input, dayIndex, blockIndex, field){
 function ptSetBoxHtml(dayIndex, blockIndex, setIndex, set){
   const { blockKey } = ptBlockContext(dayIndex, blockIndex);
   const wtVal = set.wt !== null && set.wt !== undefined ? set.wt : "";
-  const repsVal = set.reps || "";
+  const repsVal = escapeHtmlText(set.reps);
   const wtClass = (set.wt !== null && set.wt !== undefined && !set.wtIsDraft) ? "prefilled" : "";
   const repsClass = (set.reps && !set.repsIsDraft) ? "prefilled" : "";
   return `
     <div class="set-col">
       <div class="set-label">SET ${setIndex + 1}</div>
       <div class="mini-box wt-box">
-        <input type="number" step="0.1" inputmode="decimal" placeholder="kg"
+        <input type="number" step="any" inputmode="decimal" placeholder="${set.optionalWt ? "+ kg" : "kg"}"
           class="${wtClass}" value="${wtVal}"
           data-ex="${blockKey}" data-person="${primaryPersonId}" data-set="${setIndex}" data-field="wt"
           oninput="ptInputChanged(this,${dayIndex},${blockIndex},'wt')"
@@ -4118,29 +4249,11 @@ function ptSetBoxHtml(dayIndex, blockIndex, setIndex, set){
   `;
 }
 
-function ptRepsOnlyBoxHtml(dayIndex, blockIndex, setIndex, set){
-  const { blockKey } = ptBlockContext(dayIndex, blockIndex);
-  const repsVal = set.reps || "";
-  const repsClass = (set.reps && !set.repsIsDraft) ? "prefilled" : "";
-  return `
-    <div class="set-col">
-      <div class="set-label">SET ${setIndex + 1}</div>
-      <div class="mini-box reps-box">
-        <input type="text" inputmode="numeric" placeholder="reps"
-          class="${repsClass}" value="${repsVal}"
-          data-ex="${blockKey}" data-person="${primaryPersonId}" data-set="${setIndex}" data-field="reps"
-          oninput="ptInputChanged(this,${dayIndex},${blockIndex},'reps')"
-          onfocus="this.select(); ptInputChanged(this,${dayIndex},${blockIndex},'reps')">
-      </div>
-    </div>
-  `;
-}
-
 function ptBlockHtml(dayIndex, blockIndex){
   const { block, tabKey, exName, blockKey } = ptBlockContext(dayIndex, blockIndex);
   const choiceHtml = block.choice ? `
     <div class="pt-choice-chips">
-      ${block.choice.map(name => `<button type="button" class="muscle-chip${name===exName?" active":""}" onclick="selectPtChoice(${dayIndex},${blockIndex},'${name.replace(/'/g,"\\'")}')">${name}</button>`).join("")}
+      ${block.choice.map(name => `<button type="button" class="muscle-chip${name===exName?" active":""}" onclick="selectPtChoice(${dayIndex},${blockIndex},'${escapeJsArg(name)}')">${name}</button>`).join("")}
     </div>` : "";
 
   if(!exName){
@@ -4157,7 +4270,7 @@ function ptBlockHtml(dayIndex, blockIndex){
   const perSideNote = block.repsPerSide
     ? `<p class="pt-suggested">${repRangeText(block.repsPerSide)} reps per side</p>` : "";
 
-  const draft = ptFormDrafts[dayIndex];
+  const draft = ptFormDrafts[ptDraftId(dayIndex)];
   const draftValues = (draft && draft.values) || {};
   const sets = Array.from({length: count}, (_, si) => {
     const wtDK = ptDraftValueKey(tabKey, exName, si, "wt");
@@ -4166,30 +4279,28 @@ function ptBlockHtml(dayIndex, blockIndex){
     const repsIsDraft = repsDK in draftValues;
     const wt = wtIsDraft ? (draftValues[wtDK] === "" ? null : parseFloat(draftValues[wtDK])) : suggestedWeight(tabKey, exName, primaryPersonId, si);
     const reps = repsIsDraft ? draftValues[repsDK] : (repTarget !== null ? String(repTarget) : "");
-    return { wt, reps, wtIsDraft, repsIsDraft };
+    return { wt, reps, wtIsDraft, repsIsDraft, optionalWt: isBodyweightPhase };
   });
 
-  const setRowHtml = isBodyweightPhase
-    ? `<div class="set-row">${sets.map((set, si) => ptRepsOnlyBoxHtml(dayIndex, blockIndex, si, set)).join("")}</div>`
-    : `<div class="set-row">
+  const setRowHtml = `<div class="set-row">
         ${sets.map((set, si) => ptSetBoxHtml(dayIndex, blockIndex, si, set)).join("")}
         ${count > 1 ? `<div class="set-col copy-set-col"><div class="set-label">&nbsp;</div><button type="button" class="copy-set-btn" onclick="ptCopySetOneToAll(${dayIndex},${blockIndex})" aria-label="Copy set 1 into all sets">⧉</button></div>` : ""}
       </div>`;
 
   const personName = (people.find(p=>p.id===primaryPersonId)||{}).name || "";
   const infoBtn = EXERCISE_INFO[exName]
-    ? `<button type="button" class="ex-info-btn" onclick="showExerciseInfo('${exName.replace(/'/g,"\\'")}')" aria-label="Exercise info">i</button>` : "";
+    ? `<button type="button" class="ex-info-btn" onclick="showExerciseInfo('${escapeJsArg(exName)}')" aria-label="Exercise info">i</button>` : "";
 
   const isCollapsed = !!ptCollapsedBlocks[dayIndex + ":" + blockIndex];
   return `
-    <div class="exercise-block${isCollapsed?" ex-collapsed":""}" data-ex-name="${exName.replace(/"/g,"&quot;")}">
+    <div class="exercise-block${isCollapsed?" ex-collapsed":""}" data-ex-name="${escapeHtmlText(exName)}">
       <div class="exercise-title-row">
         <div class="exercise-title${isCollapsed?" ex-title-collapsed":""}" onclick="togglePtBlockCollapse(${dayIndex},${blockIndex})">${exName}</div>
         ${infoBtn}
       </div>
       <div class="exercise-collapsible">
         ${choiceHtml}
-        <div class="p-label" style="color:${getPersonColor(primaryPersonId)};">${personName.toUpperCase()}${block.repRange ? ` · target ${repRangeText(block.repRange)} reps` : ""}</div>
+        <div class="p-label" style="color:${getPersonColor(primaryPersonId)};">${escapeHtmlText(personName.toUpperCase())}${block.repRange ? ` · target ${repRangeText(block.repRange)} reps` : ""}</div>
         ${setRowHtml}
         ${suggestedHtml}
         ${perSideNote}
@@ -4231,12 +4342,13 @@ function renderPtTrainingView(container, day){
 // can recommend a concrete next weight, and requires 2 consecutive sessions
 // below range (not 1) before suggesting a deload.
 function checkGoldenRuleHint(tabKey, exercise, personId, block){
+  const assisted = isAssisted(tabKey, exercise);
   const hasPersonData = e => (e && e.sets && e.sets[personId] || [])
     .some(s => (s.reps !== "" && s.reps !== undefined && s.reps !== null) || typeof s.wt === "number");
   // only sessions where *this* person logged the exercise — otherwise another
   // person's more recent session would count as "your last session"
   const sessions = (cache[tabKey] || [])
-    .filter(s => hasPersonData(s.entries[exercise]))
+    .filter(s => hasPersonData(s.entries[exercise]) && !!s.entries[exercise].assisted === assisted)
     .slice()
     .sort((a, b) => a.date.localeCompare(b.date) || (a.id || "").localeCompare(b.id || ""));
   if(!sessions.length) return null;
@@ -4244,7 +4356,7 @@ function checkGoldenRuleHint(tabKey, exercise, personId, block){
   const lastSets = getPersonSets(last.entries[exercise], personId).filter(s => s.reps !== "" && s.reps !== undefined && s.reps !== null);
   const lastRepVals = lastSets.map(s => parseInt(s.reps, 10)).filter(n => !isNaN(n));
   if(!lastRepVals.length) return null;
-  const lastWeight = topSetWeight(lastSets);
+  const lastWeight = bestSetWeight(lastSets, assisted);
   const isBodyweightPhase = !!block.bodyweightStart && lastWeight === null;
   const top = Array.isArray(block.repRange) ? block.repRange[1] : block.repRange;
   const bottom = Array.isArray(block.repRange) ? block.repRange[0] : block.repRange;
@@ -4255,6 +4367,9 @@ function checkGoldenRuleHint(tabKey, exercise, personId, block){
   if(allAtTop){
     if(isBodyweightPhase) return "You hit the top of range last time bodyweight-only — try holding light dumbbells next time.";
     if(lastWeight === null) return null;
+    if(assisted) return lastWeight > increment
+      ? `You hit the top of range last time with ${lastWeight}kg of help — try ${Math.round((lastWeight - increment) * 10) / 10}kg next time.`
+      : "You hit the top of range last time — try it without help next time.";
     return `You hit the top of range last time at ${lastWeight}kg — try ${Math.round((lastWeight + increment) * 10) / 10}kg next time.`;
   }
 
@@ -4262,11 +4377,12 @@ function checkGoldenRuleHint(tabKey, exercise, personId, block){
     const prev = sessions[sessions.length - 2];
     const prevSets = getPersonSets(prev.entries[exercise], personId).filter(s => s.reps !== "" && s.reps !== undefined && s.reps !== null);
     const prevRepVals = prevSets.map(s => parseInt(s.reps, 10)).filter(n => !isNaN(n));
-    const prevWeight = topSetWeight(prevSets);
+    const prevWeight = bestSetWeight(prevSets, assisted);
     const lastMin = Math.min(...lastRepVals);
     const prevMin = prevRepVals.length ? Math.min(...prevRepVals) : null;
     if(lastWeight !== null && prevWeight !== null && lastWeight === prevWeight &&
        lastMin < bottom && prevMin !== null && prevMin < bottom){
+      if(assisted) return `Struggling with this much help — try ${Math.round((lastWeight + increment) * 10) / 10}kg of help next time.`;
       return `Struggling at this weight — try dropping to ${Math.round((lastWeight - increment) * 10) / 10}kg next time.`;
     }
   }
@@ -4288,7 +4404,8 @@ function finishPtDay(){
   // undone from the summary screen (undoFinishPtDay()) — restores the draft
   // inputs, the programme pointer, and removes the sessions just pushed.
   const prevPtCurrentDayIndex = ptCurrentDayIndex;
-  const draftSnapshot = ptFormDrafts[dayIndex] ? JSON.parse(JSON.stringify(ptFormDrafts[dayIndex])) : null;
+  const prevRestDay = loadPtRestDay();
+  const draftSnapshot = ptFormDrafts[ptDraftId(dayIndex)] ? JSON.parse(JSON.stringify(ptFormDrafts[ptDraftId(dayIndex)])) : null;
 
   const byTab = {};
   const skipped = [];
@@ -4300,7 +4417,7 @@ function finishPtDay(){
     const count = ptBlockSetCount(dayIndex, bi);
     const isBodyweightPhase = !!block.bodyweightStart && computeStatsFor(tabKey, exName, primaryPersonId).best === null;
     const sets = Array.from({length: count}, (_, si) => {
-      const wtInput = isBodyweightPhase ? null : document.querySelector(`[data-ex="${blockKey}"][data-set="${si}"][data-field="wt"]`);
+      const wtInput = document.querySelector(`[data-ex="${blockKey}"][data-set="${si}"][data-field="wt"]`);
       const repsInput = document.querySelector(`[data-ex="${blockKey}"][data-set="${si}"][data-field="reps"]`);
       return {
         wt: (wtInput && wtInput.value !== "") ? parseFloat(wtInput.value) : null,
@@ -4329,19 +4446,20 @@ function finishPtDay(){
     const repFallbackTarget = (Array.isArray(block.repRange) ? block.repRange[1] : block.repRange) || getPersonRepsTarget(primaryPersonId);
 
     const stats = computeStatsFor(tabKey, exName, primaryPersonId);
-    const top = topSetWeight(finalSets);
+    const assisted = isAssisted(tabKey, exName);
+    const top = bestSetWeight(finalSets, assisted);
     let isPR = false, isReg = false;
     if(top !== null){
-      if(stats.best !== null && top > stats.best) isPR = true;
-      if(stats.last !== null && top < stats.last) isReg = true;
+      if(stats.best !== null && isBetterWeight(top, stats.best, assisted)) isPR = true;
+      if(stats.last !== null && isBetterWeight(stats.last, top, assisted)) isReg = true;
     }
 
     // match Classic: computeStatsFor only compares sessions whose assisted flag
     // matches the exercise's current mode, so PT must record that same mode
-    byTab[tabKey].entries[exName] = { sets: { [primaryPersonId]: finalSets }, assisted: !!assistedState[exName], notes: {} };
+    byTab[tabKey].entries[exName] = { sets: { [primaryPersonId]: finalSets }, assisted: isAssisted(tabKey, exName), notes: {} };
     byTab[tabKey].results.push({
       ex: exName, sets: finalSets, isPR, isReg,
-      tip: goldenTip || exerciseTip(exName, finalSets, repFallbackTarget)
+      tip: goldenTip || exerciseTip(exName, finalSets, repFallbackTarget, assisted)
     });
   });
 
@@ -4367,11 +4485,12 @@ function finishPtDay(){
     tabSummaries[tabKey] = { exercises: byTab[tabKey].results, volume, prevVolume };
   });
 
-  delete ptFormDrafts[dayIndex];
+  delete ptFormDrafts[ptDraftId(dayIndex)];
   savePtFormDrafts();
 
   ptCurrentDayIndex = (dayIndex + 1) % PT_PROGRAM.length;
   savePtDayIndex();
+  savePtRestDay(ptCurrentDayIndex, dayAfter(date)); // only read if that's a rest day
 
   timerStop();
   renderTabs();
@@ -4383,7 +4502,7 @@ function finishPtDay(){
   showToast(hasGithub ? "Saved" : "Saved locally", prCount > 0 ? "pr" : (regCount > 0 ? "reg" : undefined));
   if(hasGithub) autoPushToGithub();
 
-  ptLastFinish = { dayIndex, prevPtCurrentDayIndex, draftSnapshot, pushedIds };
+  ptLastFinish = { dayIndex, prevPtCurrentDayIndex, prevRestDay, draftSnapshot, pushedIds };
   ptSummaryResult = { dayLabel: day.titleLabel, date, tabSummaries, skipped, nextDayIndex: ptCurrentDayIndex };
   renderPtView();
 }
@@ -4395,7 +4514,7 @@ function finishPtDay(){
 // it (Continue, switching tabs, turning PT off) clears ptLastFinish.
 async function undoFinishPtDay(){
   if(!ptLastFinish) return;
-  const { dayIndex, prevPtCurrentDayIndex, draftSnapshot, pushedIds } = ptLastFinish;
+  const { dayIndex, prevPtCurrentDayIndex, prevRestDay, draftSnapshot, pushedIds } = ptLastFinish;
 
   Object.keys(pushedIds).forEach(tabKey => {
     cache[tabKey] = cache[tabKey].filter(s => s.id !== pushedIds[tabKey]);
@@ -4404,9 +4523,10 @@ async function undoFinishPtDay(){
 
   ptCurrentDayIndex = prevPtCurrentDayIndex;
   savePtDayIndex();
+  if(prevRestDay) savePtRestDay(prevRestDay.index, prevRestDay.date);
 
-  if(draftSnapshot) ptFormDrafts[dayIndex] = draftSnapshot;
-  else delete ptFormDrafts[dayIndex];
+  if(draftSnapshot) ptFormDrafts[ptDraftId(dayIndex)] = draftSnapshot;
+  else delete ptFormDrafts[ptDraftId(dayIndex)];
   savePtFormDrafts();
 
   ptLastFinish = null;
@@ -4426,7 +4546,7 @@ function renderPtSummary(container){
     const s = r.tabSummaries[tabKey];
     const exHtml = s.exercises.map(e => `
       <div class="session-summary-ex">
-        <span class="name">${e.ex}${e.isPR ? ' <span class="pr-badge">PR</span>' : (e.isReg ? ' <span class="reg-badge">↓</span>' : "")}</span>
+        <span class="name">${escapeHtmlText(e.ex)}${e.isPR ? ' <span class="pr-badge">PR</span>' : (e.isReg ? ' <span class="reg-badge">↓</span>' : "")}</span>
         <span class="vals">${setsSummary(e.sets, e.ex)}</span>
       </div>`).join("");
     const roundedVol = Math.round(s.volume);
@@ -4441,7 +4561,7 @@ function renderPtSummary(container){
     const tipsHtml = tipped.length ? `
       <div class="session-summary-tips">
         <div class="session-summary-tips-title">Next session</div>
-        ${tipped.map(e => `<div class="session-summary-tip"><strong>${e.ex}:</strong> ${e.tip}</div>`).join("")}
+        ${tipped.map(e => `<div class="session-summary-tip"><strong>${escapeHtmlText(e.ex)}:</strong> ${e.tip}</div>`).join("")}
       </div>` : "";
     return `
       <div class="pt-summary-section">
@@ -4495,7 +4615,7 @@ function renderPtPrimaryPersonChips(){
   nav.innerHTML = people.map(p => {
     const sel = p.id === primaryPersonId;
     const style = sel ? `background:${p.color}22;color:${p.color};border-color:${p.color};` : "";
-    return `<button type="button" style="${style}" onclick="selectPrimaryPerson('${p.id}')">${p.name}</button>`;
+    return `<button type="button" style="${style}" onclick="selectPrimaryPerson('${p.id}')">${escapeHtmlText(p.name)}</button>`;
   }).join("");
 }
 
@@ -4600,7 +4720,7 @@ function renderPeopleSettings(){
     row.style.alignItems = "stretch";
     row.innerHTML = `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-        <input type="text" class="person-name-input" value="${p.name}"
+        <input type="text" class="person-name-input" value="${escapeHtmlText(p.name)}"
           oninput="updatePersonName(${idx}, this.value)">
         <button type="button" class="delete-btn" onclick="removePerson(${idx})"
           aria-label="Remove person" ${people.length <= 1 ? "disabled" : ""}>${ICON.trash}</button>
@@ -4618,6 +4738,15 @@ function renderPeopleSettings(){
       </div>` : ""}
     `;
     container.appendChild(row);
+  });
+  restorablePeople().forEach(p => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "icon-btn";
+    btn.style.cssText = "width:100%;margin-top:4px;color:var(--muted);";
+    btn.textContent = `↩ Add back ${p.name}`;
+    btn.onclick = () => restorePerson(p.id);
+    container.appendChild(btn);
   });
   applyPeopleSettingsCollapsedState();
 }
@@ -4648,10 +4777,11 @@ async function removePerson(idx){
     return;
   }
   const p = people[idx];
-  if(!(await showConfirm(`Remove ${p.name}? Their past logged data stays saved and will reappear if you re-add them.`))){
+  if(!(await showConfirm(`Remove ${p.name}? Their past logged data stays saved, and you can add them back from this list.`))){
     return;
   }
   people.splice(idx, 1);
+  try{ localStorage.setItem(REMOVED_PEOPLE_KEY, JSON.stringify([...loadRemovedPeople().filter(q => q.id !== p.id), p])); }catch(e){}
   savePeople();
   ensurePrimaryPersonValid();
   renderPeopleSettings();
@@ -4746,12 +4876,12 @@ function renderExerciseSettings(containerId){
     getExercises(tabKey, true).forEach((ex, idx) => {
       const label = ex || "Select exercise…";
       const isPlaceholder = !ex;
-      const safeName = (ex || "").replace(/"/g,"&quot;");
+      const safeName = escapeHtmlText(ex);
       inner += `
         <div class="person-row exercise-row" style="gap:10px;" data-day="${tabKey}" data-idx="${idx}" data-name="${safeName}">
           <span class="drag-handle" onpointerdown="startExerciseDrag(event)" aria-label="Drag to reorder">⠿</span>
           <button type="button" class="ex-picker-btn" onclick="openExercisePicker('${tabKey}',${idx})">
-            <span class="${isPlaceholder?"ex-picker-btn-placeholder":""}">${label}</span>
+            <span class="${isPlaceholder?"ex-picker-btn-placeholder":""}">${escapeHtmlText(label)}</span>
             <span style="color:var(--muted);font-size:11px;">▾</span>
           </button>
           <button type="button" class="delete-btn" onclick="removeExercise('${tabKey}',${idx})" aria-label="Remove exercise">${ICON.trash}</button>
@@ -4934,7 +5064,7 @@ function getExerciseSeries(tabKey, exercise, showUnassisted, showAssisted){
     .map(sess => {
       const point = { date: sess.date, assisted: !!sess.entries[exercise].assisted, values: {} };
       people.forEach(p => {
-        point.values[p.id] = topSetWeight(getPersonSets(sess.entries[exercise], p.id));
+        point.values[p.id] = bestSetWeight(getPersonSets(sess.entries[exercise], p.id), point.assisted);
       });
       return point;
     });
@@ -4943,7 +5073,7 @@ function getExerciseSeries(tabKey, exercise, showUnassisted, showAssisted){
 function renderChartLegend(showBothModes){
   const legend = document.getElementById("chartLegend");
   legend.innerHTML = people
-    .map(p => `<span class="legend-item"><span class="swatch" style="background:${p.color}"></span>${p.name}${showBothModes ? ` <span style="opacity:0.55;">(faded = assisted)</span>` : ""}</span>`)
+    .map(p => `<span class="legend-item"><span class="swatch" style="background:${p.color}"></span>${escapeHtmlText(p.name)}${showBothModes ? ` <span style="opacity:0.55;">(faded = assisted)</span>` : ""}</span>`)
     .join("");
 }
 
@@ -5279,7 +5409,7 @@ function exportExcel(){
     const wb = XLSX.utils.book_new();
     Object.keys(CONFIG).forEach(tabKey => {
       const cfg = CONFIG[tabKey];
-      const sessions = [...(cache[tabKey] || [])].sort((a, b) => a.date.localeCompare(b.date));
+      const sessions = [...(cache[tabKey] || [])].sort((a, b) => a.date.localeCompare(b.date) || (a.id || "").localeCompare(b.id || ""));
       // Set counts vary (1–6 per exercise), so every person gets as many set
       // column pairs as the longest set list in this tab, padded with blanks —
       // a fixed 3 made 2- or 4-set rows shift every later person's columns.
@@ -5293,6 +5423,7 @@ function exportExcel(){
           header.push(`${p.name} S${si} Wt`, `${p.name} S${si} Reps`);
         }
       });
+      header.push("Assisted", ...people.map(p => `${p.name} Notes`), "Session");
       const rows = [header];
       // a backup must hold everything logged, not just exercises currently in
       // the tab's list (hidden ones and PT-only ones included)
@@ -5313,6 +5444,7 @@ function exportExcel(){
               row.push(s && s.wt !== null && s.wt !== undefined ? s.wt : "", (s && s.reps) || "");
             }
           });
+          row.push(e.assisted ? "Yes" : "", ...people.map(p => (e.notes && e.notes[p.id]) || ""), sess.id);
           rows.push(row);
         });
       });
@@ -5397,7 +5529,28 @@ function handleImportFile(event){
 
         const aoa = XLSX.utils.sheet_to_json(ws, { header: 1 });
         const header = aoa[0] || [];
-        const byDate = new Map((cache[tabKey] || []).map(s => [s.date, s]));
+        const sessions = [...(cache[tabKey] || [])];
+        const sessionCol = header.indexOf("Session"), assistedCol = header.indexOf("Assisted");
+        const written = new Set(); // "sessionId|exercise" already restored from this file
+        const lastForDate = {};
+        // Rows name their session. Older files don't, so there a repeated
+        // exercise on one date is taken to belong to another session that day.
+        const sessionFor = (row, date, exercise) => {
+          const id = sessionCol !== -1 && row[sessionCol] ? String(row[sessionCol]) : null;
+          const free = s => s && !written.has(s.id + "|" + exercise);
+          let sess = id
+            ? sessions.find(s => s.id === id)
+            : (sessions.find(s => s.date === date && s.entries[exercise] && free(s)) ||
+               (free(lastForDate[date]) ? lastForDate[date] : null) ||
+               sessions.find(s => s.date === date && free(s)));
+          if(!sess){
+            sess = { id: id || (sessions.some(s => s.id === date) ? nextSessionId() : date), date, entries: {} };
+            sessions.push(sess);
+          }
+          written.add(sess.id + "|" + exercise);
+          lastForDate[date] = sess;
+          return sess;
+        };
         const numOrNull = v => (v === "" || v === undefined || v === null || isNaN(parseFloat(v))) ? null : parseFloat(v);
 
         // how many set column pairs this file has per person (older backups: 3)
@@ -5420,6 +5573,7 @@ function handleImportFile(event){
             ? rawDate.toISOString().slice(0, 10)
             : String(rawDate).slice(0, 10);
           const exercise = String(row[1]);
+          let sess = null;
 
           peopleColumns.forEach(pc => {
             const targetId = idMap[pc.filePerson.id];
@@ -5431,16 +5585,19 @@ function handleImportFile(event){
             // columns are padded out to the longest exercise in the tab, so
             // drop trailing blank sets rather than giving every exercise 6
             while(sets.length && sets[sets.length - 1].wt === null && sets[sets.length - 1].reps === "") sets.pop();
-            if(!sets.length) return;
-            if(!byDate.has(date)) byDate.set(date, { date, entries: {} });
-            const entries = byDate.get(date).entries;
-            if(!entries[exercise]) entries[exercise] = { sets: {} };
-            entries[exercise].sets[targetId] = sets;
+            const noteCol = header.indexOf(`${pc.filePerson.name} Notes`);
+            const note = noteCol !== -1 && row[noteCol] ? String(row[noteCol]) : "";
+            if(!sets.length && !note) return;
+            sess = sess || sessionFor(row, date, exercise);
+            const entry = sess.entries[exercise] = sess.entries[exercise] || { sets: {}, assisted: false, notes: {} };
+            if(sets.length) entry.sets[targetId] = sets;
+            if(note) entry.notes = { ...entry.notes, [targetId]: note };
+            if(assistedCol !== -1) entry.assisted = row[assistedCol] === "Yes";
             importedRows++;
           });
         });
 
-        const merged = normalizeSessions([...byDate.values()]).sort((a, b) => a.date.localeCompare(b.date) || (a.id || "").localeCompare(b.id || ""));
+        const merged = normalizeSessions(sessions).sort((a, b) => a.date.localeCompare(b.date) || (a.id || "").localeCompare(b.id || ""));
         cache[tabKey] = merged;
         localStorage.setItem(cfg.key, JSON.stringify(merged));
       });
@@ -5450,6 +5607,7 @@ function handleImportFile(event){
       } else {
         const skippedMsg = skippedPeople.size ? ` (skipped: ${[...skippedPeople].join(", ")})` : "";
         showToast(`Restored ${importedRows} entries${skippedMsg}`);
+        adoptCustomExercises();
         ensurePrimaryPersonValid();
         renderTabs();
         rerenderActiveView();
@@ -5526,6 +5684,9 @@ function unlockBodyScroll(){
 function openModal(id){
   const overlay = document.getElementById(id);
   if(!overlay) return;
+  // a confirm opened straight after another reuses the same overlay, so the
+  // previous one's pending hide must not fire on it
+  clearTimeout(overlay._closeTimer);
   overlay.classList.remove("closing");
   overlay.style.display = "flex";
   lockBodyScroll();
@@ -5537,7 +5698,8 @@ function closeModal(id){
   if(!overlay) return;
   overlay.classList.add("closing");
   unlockBodyScroll();
-  setTimeout(()=>{ overlay.style.display = "none"; overlay.classList.remove("closing"); }, 180);
+  clearTimeout(overlay._closeTimer);
+  overlay._closeTimer = setTimeout(()=>{ overlay.style.display = "none"; overlay.classList.remove("closing"); }, 180);
 }
 
 let wizardStep = 0; // 0 = intro (existing data?), 1..8 = onboarding steps
@@ -5619,7 +5781,7 @@ function renderWizardStepBody(){
     const nameVal = (people[0] && people[0].name !== "John Smith") ? people[0].name : "";
     body.innerHTML = `
       <label for="wizardNameInput">Your name</label>
-      <input type="text" id="wizardNameInput" placeholder="e.g. Alex" value="${nameVal.replace(/"/g,"&quot;")}"
+      <input type="text" id="wizardNameInput" placeholder="e.g. Alex" value="${escapeHtmlText(nameVal)}"
         oninput="updatePersonName(0, this.value)">
     `;
     setTimeout(()=>{ const inp = document.getElementById("wizardNameInput"); if(inp) inp.focus(); }, 80);
@@ -5632,14 +5794,14 @@ function renderWizardStepBody(){
       </div>
       ${hasPartner ? `
         <label for="wizardPartnerName">Their name</label>
-        <input type="text" id="wizardPartnerName" placeholder="e.g. Sam" value="${(people[1].name||"").replace(/"/g,"&quot;")}"
+        <input type="text" id="wizardPartnerName" placeholder="e.g. Sam" value="${escapeHtmlText(people[1].name)}"
           oninput="updatePersonName(1, this.value)">
       ` : ""}
     `;
   } else if(wizardStep === 3){
     body.innerHTML = people.map((p, idx) => `
       <div class="person-row" style="flex-direction:column;align-items:stretch;">
-        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:10px;overflow-wrap:break-word;">${p.name || "(unnamed)"}</div>
+        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:10px;overflow-wrap:break-word;">${escapeHtmlText(p.name) || "(unnamed)"}</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
           ${colorSwatchRowHtml(idx)}
         </div>
@@ -5779,6 +5941,13 @@ function saveSetCounts(){ try{ localStorage.setItem(SET_COUNT_KEY, JSON.stringif
 
 function adjustSetCount(exName, delta){
   const cur = exSetCounts[exName] ?? defaultSetCount;
+  if(getEditingSession(activeTab)){
+    const draft = formDrafts[activeTab];
+    draft.setCounts = { ...draft.setCounts, [exName]: Math.max(1, formSetCount(activeTab, exName) + delta) };
+    saveFormDrafts();
+    renderForm();
+    return;
+  }
   const next = Math.max(1, Math.min(6, cur + delta));
   if(next === cur) return;
   exSetCounts[exName] = next;
@@ -5871,9 +6040,22 @@ let assistedState = {};
 function loadAssistedState(){ try{ return JSON.parse(localStorage.getItem(ASSISTED_STATE_KEY)) || {}; }catch(e){ return {}; } }
 function saveAssistedState(){ try{ localStorage.setItem(ASSISTED_STATE_KEY, JSON.stringify(assistedState)); }catch(e){} }
 
+// While a past session is being edited, its own assisted flags apply to the
+// form without changing the setting used for new sessions.
+function isAssisted(tabKey, exName){
+  const draft = activeTab === tabKey && getEditingSession(tabKey) && formDrafts[tabKey].assisted;
+  return !!(draft && exName in draft ? draft[exName] : assistedState[exName]);
+}
+
 function toggleAssisted(exName, checked){
-  assistedState[exName] = checked;
-  saveAssistedState();
+  if(getEditingSession(activeTab)){
+    const draft = formDrafts[activeTab];
+    draft.assisted = { ...draft.assisted, [exName]: checked };
+    saveFormDrafts();
+  } else {
+    assistedState[exName] = checked;
+    saveAssistedState();
+  }
   renderForm();
 }
 
@@ -5928,7 +6110,7 @@ function noteDraftKey(exName, personId){
 }
 function recordDraftNote(tabKey, exName, personId, value){
   if(!formDrafts[tabKey]){
-    formDrafts[tabKey] = { date: document.getElementById("sessionDate")?.value || todayStr(), values: {} };
+    formDrafts[tabKey] = { date: currentFormDate() || todayStr(), values: {} };
   }
   formDrafts[tabKey].values[noteDraftKey(exName, personId)] = value;
   saveFormDrafts();
@@ -5963,10 +6145,19 @@ function draftKey(exName, personId, setIndex, field){
 
 function recordDraftValue(tabKey, exName, personId, setIndex, field, value){
   if(!formDrafts[tabKey]){
-    formDrafts[tabKey] = { date: document.getElementById("sessionDate")?.value || todayStr(), values: {} };
+    formDrafts[tabKey] = { date: currentFormDate() || todayStr(), values: {} };
   }
   formDrafts[tabKey].values[draftKey(exName, personId, setIndex, field)] = value;
   saveFormDrafts();
+}
+
+// The form can stay on screen for days, so a date the user didn't pick follows
+// the calendar instead of staying on the day the form was drawn.
+function currentFormDate(){
+  const input = document.getElementById("sessionDate");
+  if(!input) return "";
+  if(input.dataset.auto === "1" && !(formDrafts[activeTab] && formDrafts[activeTab].date)) input.value = todayStr();
+  return input.value;
 }
 
 function recordDraftDate(tabKey, date){
@@ -5976,7 +6167,9 @@ function recordDraftDate(tabKey, date){
 }
 
 function clearDraft(tabKey){
-  delete formDrafts[tabKey];
+  const stash = formDrafts[tabKey] && formDrafts[tabKey].stash;
+  if(stash) formDrafts[tabKey] = stash;
+  else delete formDrafts[tabKey];
   saveFormDrafts();
 }
 
@@ -6321,6 +6514,7 @@ async function init(){
   migrateLegacyStorageKeys();
   const isNewUser = detectNewUser();
   activeDays = loadActiveDays();
+  if(!activeDays.includes(activeTab)) activeTab = lastActiveDayTab = activeDays[0];
   people = loadPeople();
   exercisesConfig = loadExercises();
   statsCollapsed = loadStatsCollapsed();
@@ -6339,6 +6533,10 @@ async function init(){
   ensurePrimaryPersonValid();
   ptCurrentDayIndex = loadPtDayIndex();
   ptFormDrafts = loadPtFormDrafts();
+  Object.keys(ptFormDrafts).filter(k => !k.includes(":")).forEach(k => { // saved before drafts were per person
+    ptFormDrafts[ptDraftId(k)] = ptFormDrafts[k];
+    delete ptFormDrafts[k];
+  });
   ptIncrements = loadPtIncrements();
   ptSettingsCollapsed = loadPtSettingsCollapsed();
   exSetCounts = loadSetCounts();
@@ -6377,6 +6575,16 @@ async function init(){
   setupViewportFooterFix();
   setupTimerFooterObserver();
   setupBackToTopButton();
+  document.addEventListener("visibilitychange", () => {
+    if(document.visibilityState !== "visible") return;
+    if(CONFIG[activeTab] && !formDrafts[activeTab] && document.getElementById("sessionDate")?.value !== todayStr()) renderForm();
+    if(ptMode && activeTab === "pt" + ptCurrentDayIndex && !isPtTrainingDay(ptCurrentDayIndex)){
+      mountPtDay();
+      if(activeTab !== "pt" + ptViewDayIndex) switchTab("pt" + ptViewDayIndex);
+    }
+    retryPendingSync();
+  });
+  window.addEventListener("online", retryPendingSync);
   addSwipeListener(document.querySelector("main"), () => mainTabSwipe(1), () => mainTabSwipe(-1));
   addSwipeListener(document.getElementById("exInfoOverlay").querySelector(".ex-info-body"), () => exInfoSwipe(1), () => exInfoSwipe(-1));
   addSwipeDownListener(document.getElementById("exInfoOverlay").querySelector(".ex-info-header"), closeExerciseInfo);
@@ -6568,7 +6776,12 @@ function handleSaveSettings(){
     showToast("Token and repo are both required");
     return;
   }
+  const old = getGithubConfig();
   if(saveGithubConfigToStorage({ token, repo, path, branch })){
+    if(!old || old.repo !== repo || old.path !== path || old.branch !== branch){
+      // a different backup file shares no sync history with this device
+      try{ [GITHUB_SYNC_KEY, SYNC_BASELINE_KEY, SYNC_DISMISSED_KEY].forEach(k => localStorage.removeItem(k)); }catch(e){}
+    }
     closeSettings();
     showToast("GitHub settings saved");
   } else {
@@ -6582,36 +6795,232 @@ function buildSyncPayload(){
   const payload = {};
   Object.keys(CONFIG).forEach(k => { payload[k] = cache[k] || []; });
   payload.people = people;
+  payload.exercises = exercisesConfig;
+  payload.activeDays = activeDays;
   payload.exportedAt = new Date().toISOString();
   return payload;
 }
 
-async function autoPushToGithub(){
+const SYNC_BASELINE_KEY = "gymtracker:syncBaseline"; // { tabKey: { sessionId: hash } } as of the last sync
+const SYNC_PENDING_KEY = "gymtracker:syncPending";
+const SYNC_DISMISSED_KEY = "gymtracker:syncDismissedExportedAt";
+
+function githubFileUrl(cfg){
+  return `https://api.github.com/repos/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`;
+}
+
+// Returns null when there's no backup yet, otherwise { sha, remote }, with
+// remote null if the file isn't a GymTracker backup. no-store matters: GitHub
+// lets browsers reuse this response for 60s, and a stale sha fails the push.
+async function fetchGithubBackup(cfg){
+  const get = accept => fetch(`${githubFileUrl(cfg)}?ref=${encodeURIComponent(cfg.branch)}`, {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${cfg.token}`, Accept: accept }
+  });
+  const res = await get("application/vnd.github+json");
+  if(res.status === 404) return null;
+  if(!res.ok){
+    const errJson = await res.json().catch(()=>({}));
+    throw new Error(errJson.message || `Couldn't fetch file (${res.status})`);
+  }
+  const json = await res.json();
+  let text;
+  if(json.encoding === "none"){ // over 1MB, GitHub leaves the content out
+    const raw = await get("application/vnd.github.raw+json");
+    if(!raw.ok) throw new Error(`Couldn't fetch file (${raw.status})`);
+    text = await raw.text();
+  } else {
+    text = base64ToUtf8(json.content || "");
+  }
+  let remote = null;
+  try{ remote = JSON.parse(text); }catch(e){ console.warn("Couldn't parse existing GitHub file", e); }
+  if(!remote || typeof remote !== "object") return { sha: json.sha, remote: null };
+  Object.keys(CONFIG).forEach(k => {
+    if(!Array.isArray(remote[k])) return;
+    normalizeSessions(remote[k]);
+    migrateExerciseSplits(k, remote[k]);
+  });
+  return { sha: json.sha, remote };
+}
+
+function sessionHash(sess){
+  const str = JSON.stringify([sess.date, sess.entries]);
+  let h = 5381;
+  for(let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "." + str.length;
+}
+function loadSyncBaseline(){
+  try{ return JSON.parse(localStorage.getItem(SYNC_BASELINE_KEY)); }catch(e){ return null; }
+}
+function baselineOf(data){
+  const base = {};
+  Object.keys(CONFIG).forEach(k => {
+    base[k] = {};
+    (data[k] || []).forEach(s => { base[k][s.id] = sessionHash(s); });
+  });
+  return base;
+}
+function markSynced(data){
+  setLastSyncedExportedAt(data.exportedAt || new Date().toISOString());
+  try{ localStorage.setItem(SYNC_BASELINE_KEY, JSON.stringify(baselineOf(data))); }catch(e){}
+}
+function hasUnsyncedChanges(){
+  const base = loadSyncBaseline();
+  if(!base) return true;
+  const now = baselineOf(cache);
+  return Object.keys(CONFIG).some(k => {
+    const a = now[k], b = base[k] || {};
+    return Object.keys(a).length !== Object.keys(b).length || Object.keys(a).some(id => a[id] !== b[id]);
+  });
+}
+
+// Works out what another device's backup would change here, without applying
+// it. Local sessions are never dropped, and an edit made here wins over one
+// made elsewhere; a session deleted here since the last sync stays deleted.
+function planGithubMerge(remote){
+  const base = loadSyncBaseline() || {};
+  const tabs = {};
+  const personIds = new Set();
+  const incoming = {};
+  let changes = 0;
+  Object.keys(CONFIG).forEach(k => {
+    const byId = new Map((cache[k] || []).map(s => [s.id, s]));
+    let changed = false;
+    (Array.isArray(remote[k]) ? remote[k] : []).forEach(r => {
+      const known = (base[k] || {})[r.id];
+      const local = byId.get(r.id);
+      const remoteHash = sessionHash(r);
+      if(known === remoteHash) return;
+      if(local && (known === undefined || sessionHash(local) !== known)) return;
+      byId.set(r.id, r);
+      changed = true;
+      changes++;
+      incoming[k] = incoming[k] || new Set();
+      Object.keys(r.entries).forEach(ex => incoming[k].add(ex));
+      Object.values(r.entries).forEach(e => Object.keys(e.sets || {}).forEach(id => personIds.add(id)));
+    });
+    if(changed) tabs[k] = [...byId.values()].sort((a, b) => a.date.localeCompare(b.date) || (a.id || "").localeCompare(b.id || ""));
+  });
+  const newPeople = (Array.isArray(remote.people) ? remote.people : [])
+    .filter(p => personIds.has(p.id) && !people.some(q => q.id === p.id));
+  // custom exercises used by the incoming sessions need listing here to be visible
+  const newExercises = {};
+  Object.keys(incoming).forEach(k => {
+    const listed = (remote.exercises && remote.exercises[k]) || [];
+    newExercises[k] = [...incoming[k]].filter(ex => listed.includes(ex) && !getExercises(k).includes(ex));
+  });
+  return { tabs, newPeople, newExercises, changes };
+}
+async function applyGithubMerge(plan){
+  if(!plan.changes) return;
+  for(const k of Object.keys(plan.tabs)){
+    cache[k] = plan.tabs[k];
+    await saveTab(k);
+  }
+  if(plan.newPeople.length){
+    people.push(...plan.newPeople);
+    savePeople();
+  }
+  Object.keys(plan.newExercises).forEach(k => {
+    if(plan.newExercises[k].length) exercisesConfig[k] = [...getExercises(k), ...plan.newExercises[k]];
+  });
+  saveExercises();
+  renderTabs();
+  rerenderActiveView();
+}
+
+async function putGithubBackup(cfg, payload, sha){
+  const putBody = {
+    message: `GymTracker log update — ${new Date().toLocaleString()}`,
+    content: utf8ToBase64(JSON.stringify(payload, null, 2)),
+    branch: cfg.branch
+  };
+  if(sha) putBody.sha = sha;
+  const res = await fetch(githubFileUrl(cfg), {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(putBody)
+  });
+  if(!res.ok){
+    const errJson = await res.json().catch(()=>({}));
+    const err = new Error(errJson.message || `Push failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+}
+
+// resolveMerge(plan) says whether to combine with the other device's sessions
+// (true) or overwrite them (false). Returns how many sessions were brought in.
+async function syncToGithub(cfg, resolveMerge, beforeOverwrite){
+  await ensureAllLoaded();
+  let merged = 0;
+  for(let attempt = 1; ; attempt++){
+    const backup = await fetchGithubBackup(cfg);
+    const remote = backup && backup.remote;
+    if(remote){
+      const isForeign = !remote.exportedAt || remote.exportedAt !== getLastSyncedExportedAt();
+      const plan = isForeign ? planGithubMerge(remote) : { changes: 0 };
+      if(plan.changes){
+        if(await resolveMerge(plan)){
+          await applyGithubMerge(plan);
+          merged += plan.changes;
+        }
+      } else if(beforeOverwrite && !(await beforeOverwrite(remote))){
+        return null;
+      }
+    }
+    const payload = JSON.parse(JSON.stringify(buildSyncPayload()));
+    try{
+      await putGithubBackup(cfg, payload, backup && backup.sha);
+      markSynced(payload);
+      return merged;
+    }catch(e){
+      // 409/422: someone else saved between our read and our write
+      if((e.status !== 409 && e.status !== 422) || attempt >= 3) throw e;
+    }
+  }
+}
+
+// One sync at a time, so a save right after another can't race it.
+let syncQueue = Promise.resolve();
+function queueSync(fn){
+  const run = syncQueue.then(fn);
+  syncQueue = run.catch(()=>{});
+  return run;
+}
+
+let syncRequests = 0;
+function setSyncPending(on){
+  try{
+    if(on) localStorage.setItem(SYNC_PENDING_KEY, "1");
+    else localStorage.removeItem(SYNC_PENDING_KEY);
+  }catch(e){}
+}
+function isSyncPending(){
+  try{ return localStorage.getItem(SYNC_PENDING_KEY) === "1"; }catch(e){ return false; }
+}
+
+async function autoPushToGithub(isRetry){
   const cfg = getGithubConfig();
   if(!cfg || !cfg.token || !cfg.repo) return;
+  const request = ++syncRequests;
+  setSyncPending(true);
   try{
-    for(const k of Object.keys(CONFIG)){
-      if(!cache[k]) await loadTab(k);
-    }
-    const payload = buildSyncPayload();
-    const content = utf8ToBase64(JSON.stringify(payload, null, 2));
-    const apiUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`;
-    const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
-      headers:{ Authorization:`Bearer ${cfg.token}`, Accept:"application/vnd.github+json" }
-    });
-    const sha = getRes.ok ? (await getRes.json()).sha : undefined;
-    const putBody = { message:`GymTracker log update — ${new Date().toLocaleString()}`, content, branch: cfg.branch };
-    if(sha) putBody.sha = sha;
-    const putRes = await fetch(apiUrl, {
-      method:"PUT",
-      headers:{ Authorization:`Bearer ${cfg.token}`, Accept:"application/vnd.github+json","Content-Type":"application/json" },
-      body: JSON.stringify(putBody)
-    });
-    if(!putRes.ok) throw new Error((await putRes.json().catch(()=>({}))).message || `${putRes.status}`);
-    setLastSyncedExportedAt(payload.exportedAt);
+    const merged = await queueSync(() => syncToGithub(cfg, async () => true));
+    if(request === syncRequests) setSyncPending(false);
+    if(merged) showToast(`Synced — added ${merged} session${merged===1?"":"s"} from another device`, "pr");
   }catch(e){
-    showToast("Saved locally — sync failed: " + e.message, "reg");
+    console.warn("GitHub sync failed", e);
+    if(!isRetry) showToast("Saved locally — sync failed, will retry: " + e.message, "reg");
   }
+}
+
+function retryPendingSync(){
+  if(isSyncPending()) return autoPushToGithub(true);
 }
 
 async function pushToGithub(){
@@ -6625,85 +7034,30 @@ async function pushToGithub(){
   const btn = document.getElementById("pushBtn");
   btn.disabled = true;
   btn.textContent = "Pushing…";
+  const countSessions = data => Object.keys(CONFIG).reduce((sum, k) => sum + (data[k] || []).length, 0);
 
   try{
     // make sure every day's log is loaded, not just the active tab
-    for(const k of Object.keys(CONFIG)){
-      if(!cache[k]) await loadTab(k);
-    }
+    await ensureAllLoaded();
+    if(countSessions(cache) === 0 &&
+       !(await showConfirm("Your local log is empty. Pushing now could overwrite an existing GitHub backup with nothing. Continue?"))) return;
 
-    const localTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (cache[k] || []).length, 0);
-    if(localTotal === 0){
-      if(!(await showConfirm("Your local log is empty. Pushing now could overwrite an existing GitHub backup with nothing. Continue?"))){
-        btn.disabled = false;
-        btn.textContent = "⤴ Push to GitHub";
-        return;
+    const merged = await queueSync(() => syncToGithub(cfg,
+      plan => showChoice(
+        `GitHub has ${plan.changes} session${plan.changes===1?"":"s"} from another device that ${plan.changes===1?"isn't":"aren't"} on this one. Combine them with this device's log, or replace GitHub's copy with only what's here?`,
+        "Replace GitHub's copy", "Combine"
+      ),
+      async remote => {
+        const localTotal = countSessions(cache), remoteTotal = countSessions(remote);
+        return localTotal >= remoteTotal || showConfirm(
+          `Your local log has ${localTotal} session${localTotal===1?"":"s"}, but GitHub currently has ${remoteTotal}. ` +
+          `Pushing will overwrite the GitHub copy with less data. Continue anyway?`
+        );
       }
-    }
-
-    const payload = buildSyncPayload();
-    const content = utf8ToBase64(JSON.stringify(payload, null, 2));
-    const apiUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`;
-
-    let sha;
-    const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        Accept: "application/vnd.github+json"
-      }
-    });
-    if(getRes.status === 200){
-      const getJson = await getRes.json();
-      sha = getJson.sha;
-
-      // compare against what's already backed up before overwriting it
-      try{
-        const remoteJson = JSON.parse(base64ToUtf8(getJson.content));
-        const remoteTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (remoteJson[k] || []).length, 0);
-        if(remoteTotal > 0 && localTotal < remoteTotal){
-          const proceed = await showConfirm(
-            `Your local log has ${localTotal} session${localTotal===1?"":"s"}, but GitHub currently has ${remoteTotal}. ` +
-            `Pushing will overwrite the GitHub copy with less data. Continue anyway?`
-          );
-          if(!proceed){
-            btn.disabled = false;
-            btn.textContent = "⤴ Push to GitHub";
-            return;
-          }
-        }
-      }catch(parseErr){
-        // existing file isn't in the expected format — skip the comparison, still allow the push
-        console.warn("Couldn't parse existing GitHub file for comparison", parseErr);
-      }
-    } else if(getRes.status !== 404){
-      const errJson = await getRes.json().catch(()=>({}));
-      throw new Error(errJson.message || `Couldn't check existing file (${getRes.status})`);
-    }
-
-    const putBody = {
-      message: `GymTracker log update — ${new Date().toLocaleString()}`,
-      content,
-      branch: cfg.branch
-    };
-    if(sha) putBody.sha = sha;
-
-    const putRes = await fetch(apiUrl, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(putBody)
-    });
-
-    if(!putRes.ok){
-      const errJson = await putRes.json().catch(()=>({}));
-      throw new Error(errJson.message || `Push failed (${putRes.status})`);
-    }
-
-    setLastSyncedExportedAt(payload.exportedAt);
-    showToast("Backed up to GitHub", "pr");
+    ));
+    if(merged === null) return;
+    setSyncPending(false);
+    showToast(merged ? `Backed up — added ${merged} session${merged===1?"":"s"} from another device` : "Backed up to GitHub", "pr");
   }catch(e){
     console.error(e);
     showToast("GitHub push failed: " + e.message, "reg");
@@ -6715,7 +7069,32 @@ async function pushToGithub(){
 
 // Shared by the manual "Load from GitHub" button and the auto freshness
 // check on launch — applies a fetched remote payload to local state/storage.
-function applyRemoteGithubData(remote){
+function applyRemoteLists(remote, replace){
+  Object.keys(CONFIG).forEach(k => {
+    const list = remote.exercises && remote.exercises[k];
+    if(!Array.isArray(list)) return;
+    const names = list.filter(ex => typeof ex === "string" && ex);
+    if(names.length) exercisesConfig[k] = replace ? names : [...new Set([...getExercises(k), ...names])];
+  });
+  const days = Array.isArray(remote.activeDays) ? remote.activeDays : [];
+  const merged = Object.keys(CONFIG).filter(k => days.includes(k) || (!replace && activeDays.includes(k)));
+  if(merged.length && days.length) activeDays = merged;
+  saveExercises();
+  saveActiveDays();
+}
+
+// Backups made before v0.8.16 (and Excel files) have no exercise lists. On a
+// device that hasn't been set up, list any custom exercises found in the data.
+function adoptCustomExercises(){
+  if(localStorage.getItem(EXERCISES_KEY)) return;
+  Object.keys(CONFIG).forEach(k => {
+    const found = (cache[k] || []).flatMap(s => Object.keys(s.entries)).filter(ex => !ALL_PRESETS.includes(ex));
+    exercisesConfig[k] = [...new Set([...getExercises(k), ...found])];
+  });
+  saveExercises();
+}
+
+function applyRemoteGithubData(remote, keepLists){
   Object.keys(CONFIG).forEach(tabKey => {
     // a backup made before a tab existed (or by an older build that didn't
     // upload it) simply has no key for it — keep the local copy rather than
@@ -6734,7 +7113,11 @@ function applyRemoteGithubData(remote){
     ensurePrimaryPersonValid();
   }
 
-  setLastSyncedExportedAt(remote.exportedAt || new Date().toISOString());
+  if(remote.exercises) applyRemoteLists(remote, !keepLists);
+  else adoptCustomExercises();
+
+  markSynced(remote);
+  setSyncPending(false);
   renderTabs();
   rerenderActiveView();
 }
@@ -6773,25 +7156,13 @@ async function pullFromGithub(){
     }
     const localTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (cache[k] || []).length, 0);
 
-    const apiUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`;
-    const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        Accept: "application/vnd.github+json"
-      }
-    });
-
-    if(getRes.status === 404){
+    const backup = await fetchGithubBackup(cfg);
+    if(!backup){
       showToast("No backup found at that path on GitHub yet");
       return;
     }
-    if(!getRes.ok){
-      const errJson = await getRes.json().catch(()=>({}));
-      throw new Error(errJson.message || `Couldn't fetch file (${getRes.status})`);
-    }
-
-    const getJson = await getRes.json();
-    const remote = JSON.parse(base64ToUtf8(getJson.content));
+    const remote = backup.remote;
+    if(!remote) throw new Error("that file isn't a GymTracker backup");
     const remoteTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (remote[k] || []).length, 0);
 
     if(localTotal > 0){
@@ -6827,20 +7198,18 @@ function setLastSyncedExportedAt(v){
 async function checkGithubForNewerData(){
   const cfg = getGithubConfig();
   if(!cfg || !cfg.token || !cfg.repo) return;
+  // an earlier save never reached GitHub: send it, which also brings in
+  // anything another device saved meanwhile
+  if(isSyncPending()) return retryPendingSync();
   try{
-    const apiUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`;
-    const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
-      headers: { Authorization: `Bearer ${cfg.token}`, Accept: "application/vnd.github+json" }
-    });
-    if(!getRes.ok) return; // no backup yet, or a transient/auth issue — manual pull is still available, stay quiet
-
-    const getJson = await getRes.json();
-    const remote = JSON.parse(base64ToUtf8(getJson.content));
-    const remoteExportedAt = remote.exportedAt;
+    const backup = await fetchGithubBackup(cfg);
+    const remote = backup && backup.remote;
+    const remoteExportedAt = remote && remote.exportedAt;
     if(!remoteExportedAt) return;
 
     const known = getLastSyncedExportedAt();
     if(known !== null && remoteExportedAt <= known) return; // already have this version
+    if(localStorage.getItem(SYNC_DISMISSED_KEY) === remoteExportedAt) return;
 
     for(const k of Object.keys(CONFIG)){
       if(!cache[k]) await loadTab(k);
@@ -6848,21 +7217,29 @@ async function checkGithubForNewerData(){
     const localTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (cache[k] || []).length, 0);
     const remoteTotal = Object.keys(CONFIG).reduce((sum, k) => sum + (remote[k] || []).length, 0);
 
+    // Skipping must not count as synced, or the next save would overwrite
+    // GitHub's copy instead of combining with it.
+    const dismiss = () => localStorage.setItem(SYNC_DISMISSED_KEY, remoteExportedAt);
+
     if(known === null && remoteTotal <= localTotal){
       // first time this device has ever compared — only interrupt the user
       // if GitHub visibly has more than what's already sitting locally
-      setLastSyncedExportedAt(remoteExportedAt);
+      dismiss();
       return;
     }
 
+    const keepLocal = localTotal > 0 && hasUnsyncedChanges();
     const proceed = await showConfirm(
-      `GitHub has newer data logged elsewhere (${remoteTotal} session${remoteTotal===1?"":"s"}, ${new Date(remoteExportedAt).toLocaleString()}) that isn't on this device yet. Pull it now? This replaces this device's local copy.`
+      `GitHub has newer data logged elsewhere (${remoteTotal} session${remoteTotal===1?"":"s"}, ${new Date(remoteExportedAt).toLocaleString()}) that isn't on this device yet. Pull it now? ` +
+      (keepLocal ? "It will be combined with what's on this device." : "This replaces this device's local copy.")
     );
-    if(proceed){
-      applyRemoteGithubData(remote);
-      showToast("Loaded newer data from GitHub", "pr");
+    if(!proceed){ dismiss(); return; }
+    if(keepLocal){
+      await applyGithubMerge(planGithubMerge(remote));
+      await autoPushToGithub();
     } else {
-      setLastSyncedExportedAt(remoteExportedAt); // don't nag again until it changes further
+      applyRemoteGithubData(remote, true);
+      showToast("Loaded newer data from GitHub", "pr");
     }
   }catch(e){
     console.warn("GitHub freshness check failed", e);
@@ -6891,20 +7268,11 @@ async function deleteAllData(){
       localStorage.removeItem(CONFIG[tabKey].key);
     });
     if(!keepProfile){
-      localStorage.removeItem(PEOPLE_KEY);
-      localStorage.removeItem(EXERCISES_KEY);
-      localStorage.removeItem(THEME_KEY);
-      localStorage.removeItem(TIMER_SETTINGS_KEY);
-      localStorage.removeItem(SET_COUNT_KEY);
-      localStorage.removeItem(DEFAULT_SET_COUNT_KEY);
-      localStorage.removeItem(DEFAULT_REPS_KEY);
-      localStorage.removeItem(LEGACY_DEFAULT_REPS_KEY);
-      localStorage.removeItem(COMMENTS_ENABLED_KEY);
-      localStorage.removeItem(ASSISTED_STATE_KEY);
-      localStorage.removeItem(ACTIVE_DAYS_KEY);
+      Object.keys(localStorage).filter(k => k.startsWith("gymtracker")).forEach(k => localStorage.removeItem(k));
     }
+    localStorage.removeItem(PT_FORM_DRAFTS_KEY);
     localStorage.removeItem(FORM_DRAFTS_KEY);
-    localStorage.removeItem(GITHUB_SYNC_KEY);
+    [GITHUB_SYNC_KEY, SYNC_BASELINE_KEY, SYNC_PENDING_KEY, SYNC_DISMISSED_KEY].forEach(k => localStorage.removeItem(k));
     localStorage.removeItem("gymtracker:statsCollapsed");
     localStorage.removeItem("gymtracker:formCollapsed");
     localStorage.removeItem("gymtracker:historyCollapsed");
@@ -6997,7 +7365,7 @@ function buildExInfoRecentHtml(exName){
   return rows.map(r=>{
     const parts = people.map(p=>{
       const summary = setsSummary(getPersonSets(r.entry, p.id), exName);
-      return summary ? `<span style="color:${p.color};font-weight:700;">${p.name}:</span> ${summary}` : "";
+      return summary ? `<span style="color:${p.color};font-weight:700;">${escapeHtmlText(p.name)}:</span> ${summary}` : "";
     }).filter(Boolean).join(" · ");
     return `<div class="history-row" style="padding:10px 12px;">
       <div class="hdate-row" style="margin-bottom:4px;"><span class="hdate">${fmtDate(r.date)}${r.entry.assisted ? " · assisted" : ""}</span></div>
